@@ -7,7 +7,7 @@
   --input-border: #ffffffa0;
   --blue: #2563eb;
   --brand-accent: #ff6600;
-  font: 16px/1.5 system-ui, sans-serif;
+  font: 12pt/1.5 system-ui, sans-serif;
   text-align: left;
   letter-spacing: normal;
 }
@@ -18,19 +18,19 @@
   --input-border: #00000080;
 }
 .suite-help-panel *, .suite-help-panel *::before, .suite-help-panel *::after { box-sizing: border-box; }
-.suite-help-panel h2 { font-size: 24px; margin: 0 0 16px; font-weight: 700; line-height: 1.3; }
-.suite-help-panel h3 { font-size: 18px; font-weight: 700; line-height: 1.4; }
+.suite-help-panel h2 { font-size: 18pt; margin: 0 0 16px; font-weight: 700; line-height: 1.3; }
+.suite-help-panel h3 { font-size: 13.5pt; font-weight: 700; line-height: 1.4; }
 .suite-help-panel p { margin: 16px 0; }
 .suite-help-panel ul { padding-left: 24px; }
 .suite-help-panel button, .suite-help-trigger { height: auto; font-weight: 400; }
 
-.suite-help-trigger { font: 400 13.3333px Arial, sans-serif; display: inline-flex; align-items: center; gap: .55rem; min-height: 44px; padding: .7rem 1rem; border: 1px solid var(--brand-accent); border-radius: .6rem; background: var(--panel-bg); color: var(--fg); cursor: pointer; }
+.suite-help-trigger { font: 400 9.999975pt Arial, sans-serif; display: inline-flex; align-items: center; gap: .55rem; min-height: 44px; padding: .7rem 1rem; border: 1px solid var(--brand-accent); border-radius: .6rem; background: var(--panel-bg); color: var(--fg); cursor: pointer; }
 .suite-help-trigger:hover { background: var(--muted-bg); box-shadow: 0 0 20px -10px var(--brand-accent); }
 .suite-help-panel { position: fixed; inset: 0; width: 100%; max-width: none; height: 100dvh; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; background: var(--panel-bg); color: var(--fg); box-sizing: border-box; }
 .suite-help-panel[open] { display: flex; flex-direction: column; }
 .suite-help-panel::backdrop { background: #000a; }
 .suite-help-panel header { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 16px 24px; border-bottom: 1px solid var(--input-border); }
-.suite-help-panel h1 { font-weight: 700; line-height: 1.3; margin: 0; font-size: clamp(22px, 4vw, 32px); }
+.suite-help-panel h1 { font-weight: 700; line-height: 1.3; margin: 0; font-size: clamp(16.5pt, 4vw, 24pt); }
 .suite-help-panel header p { margin: 4px 0 0; }
 .suite-help-panel nav { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 24px; border-bottom: 1px solid var(--input-border); }
 .suite-help-panel button { padding: 10px 14px; min-height: 44px; border: 1px solid var(--blue); border-radius: 8px; background: var(--panel-bg); color: var(--fg); cursor: pointer; font: inherit; font-weight: 700; }
@@ -72,22 +72,22 @@
 .suite-contact-icon { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 14px; background: color-mix(in srgb, var(--contact-accent) 15%, var(--panel-bg)); }
 .suite-contact-icon svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .suite-contact-details { display: grid; gap: 4px; min-width: 0; }
-.suite-contact-label { font-size: 13px; font-weight: 600; color: var(--fg); }
-.suite-contact-details strong { font-size: clamp(16px, 2.5vw, 19px); font-weight: 600; overflow-wrap: anywhere; }
-.suite-contact-hint { font-size: 13px; color: var(--fg); }
-.suite-contact-arrow { font-size: 24px; color: var(--fg); }
+.suite-contact-label { font-size: 9.75pt; font-weight: 600; color: var(--fg); }
+.suite-contact-details strong { font-size: clamp(12pt, 2.5vw, 14.25pt); font-weight: 600; overflow-wrap: anywhere; }
+.suite-contact-hint { font-size: 9.75pt; color: var(--fg); }
+.suite-contact-arrow { font-size: 18pt; color: var(--fg); }
 @media (max-width: 480px) {
   .suite-help-panel .suite-contact-card { grid-template-columns: 40px minmax(0, 1fr) 18px; gap: 12px; padding: 16px; }
   .suite-contact-icon { width: 40px; height: 40px; border-radius: 12px; }
 }
 
 /* A compact edge tab keeps Help reachable without covering bottom actions. */
-.suite-help-trigger[data-placement="edge"] { position:fixed;right:0;top:40%;bottom:auto;z-index:1000;min-width:44px;min-height:64px;width:44px;padding:8px 4px;border-radius:10px 0 0 10px;writing-mode:vertical-rl;gap:5px;font:600 13px/1.2 Arial,sans-serif;box-shadow:0 2px 10px #0003; }
+.suite-help-trigger[data-placement="edge"] { position:fixed;right:0;top:40%;bottom:auto;z-index:1000;min-width:44px;min-height:64px;width:44px;padding:8px 4px;border-radius:10px 0 0 10px;writing-mode:vertical-rl;gap:5px;font:600 9.75pt/1.2 Arial,sans-serif;box-shadow:0 2px 10px #0003; }
 .suite-help-trigger[data-placement="edge"]:hover,.suite-help-trigger[data-placement="edge"]:focus-visible {width:50px;}
 
 /* Keep reporting available without covering the Help content. */
 .suite-help-panel header, .suite-help-panel nav, .suite-help-footer { flex-shrink: 0; }
 .suite-help-footer { display: flex; justify-content: flex-end; padding: 10px 24px; padding-bottom: max(10px, env(safe-area-inset-bottom)); border-top: 1px solid var(--input-border); }
-.suite-help-panel .suite-help-bug-report { display: inline-flex; align-items: center; gap: 8px; font-size: 16px; }
+.suite-help-panel .suite-help-bug-report { display: inline-flex; align-items: center; gap: 8px; font-size: 12pt; }
 .suite-help-panel .suite-help-bug-report:hover { background: var(--muted-bg); }
 .suite-help-panel .suite-help-fixed-heading { margin-top: 32px; }

@@ -10,9 +10,9 @@
     body { margin: 0; height: 100vh; height: 100dvh; overflow: hidden; display: flex; flex-direction: column; background: #10131a; color: #f5f7fb; }
     .toolbar { flex: 0 0 auto; position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: end; gap: 12px; padding: 12px 16px; background: #191e29; border-bottom: 1px solid #30394a; box-shadow: 0 8px 24px #0005; }
     .brand { margin-right: auto; }
-    .brand strong { display: block; font-size: 15px; }
-    .brand span, label span, .dimensions { color: #aeb8ca; font-size: 12px; }
-    .audit { min-width: 92px; color: #7ee2b8; font-size: 12px; font-weight: 800; }
+    .brand strong { display: block; font-size: 11.25pt; }
+    .brand span, label span, .dimensions { color: #aeb8ca; font-size: 9pt; }
+    .audit { min-width: 92px; color: #7ee2b8; font-size: 9pt; font-weight: 800; }
     .audit.warning { color: #ffb36a; }
     label { display: grid; gap: 4px; }
     select, input, button { height: 34px; border: 1px solid #465269; border-radius: 7px; background: #252c3a; color: inherit; padding: 0 10px; font: inherit; }
@@ -35,7 +35,7 @@
     .device.cabinet .cabinet-upper { height: max(280px, calc(var(--cabinet-height) * .42)); background: radial-gradient(circle at 50% 50%, #22636f, #102c3d 48%, #080b11 78%); }
     .device.cabinet .app-screen { position: relative; box-sizing: content-box; width: var(--cabinet-width); height: var(--cabinet-height); border: 10px solid #07090d; border-radius: 18px; overflow: hidden; box-shadow: 0 0 0 2px #566176, 0 12px 30px #000b; }
     .device.cabinet .cabinet-controls { height: max(240px, calc(var(--cabinet-height) * .28)); transform: perspective(900px) rotateX(16deg); transform-origin: top; background: radial-gradient(circle at 20% 50%, #db3b50 0 5%, #4b131b 6% 9%, transparent 10%), radial-gradient(circle at 50% 50%, #48b8ff 0 5%, #123b58 6% 9%, transparent 10%), radial-gradient(circle at 80% 50%, #ffd84d 0 5%, #5b4810 6% 9%, transparent 10%), linear-gradient(#202838, #0e121a); }
-    .device.cabinet .cabinet-controls span { align-self: end; font-size: max(14px, calc(var(--cabinet-width) * .018)); }
+    .device.cabinet .cabinet-controls span { align-self: end; font-size: max(10.5pt, calc(var(--cabinet-width) * .018)); }
     .device.cabinet .screen-cutout, .device.cabinet .home-indicator { display: none; }
     .app-screen { width: 100%; height: 100%; }
     .screen-cutout { position: absolute; z-index: 2; left: 50%; background: #050506; transform: translateX(-50%); pointer-events: none; transition: opacity .15s, transform .15s; }

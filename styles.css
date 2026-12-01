@@ -211,7 +211,7 @@ button:focus-visible {
   width: 44px;
   height: 44px;
   padding: 0;
-  font-size: 22px;
+  font-size: 16.5pt;
   line-height: 1;
 }
 
@@ -364,7 +364,7 @@ button:focus-visible {
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text-muted);
-  font-size: 10px;
+  font-size: 7.5pt;
   font-weight: 800;
   line-height: 1;
   transform: translateY(-0.28em);
@@ -422,7 +422,7 @@ button:focus-visible {
   min-height: 0;
   padding: 0;
   border-radius: 999px;
-  font-size: 18px;
+  font-size: 13.5pt;
   line-height: 1;
 }
 
@@ -474,7 +474,7 @@ button:focus-visible {
   .editor {
     min-height: 200px;
     height: 46vh;
-    font-size: 16px;
+    font-size: 12pt;
     padding: 12px;
   }
 
@@ -489,7 +489,7 @@ button:focus-visible {
   button,
   .settings input {
     min-height: 44px;
-    font-size: 16px;
+    font-size: 12pt;
   }
 
   .setting-toggle {
