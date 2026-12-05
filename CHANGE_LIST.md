@@ -7,6 +7,9 @@
 - Added a compact Bug Report button with a bug icon inside Help that opens the issue-report instructions and email template.
 - Added a Fixed section in Help Known issues with How we fixed it explanations and user-facing notes for completed fixes.
 
+### Installer
+
+- Standardized the macOS installer with a full gray background, a centered drag arrow, and both icons visible without scrolling at the opening size.
 
 ## November 4, 2026 — Help access
 

@@ -46,7 +46,12 @@ if(process.platform==='darwin'){
  metadata.sanitizeBuildMetadata(targets);
 }
 console.log(`Packaging in a fresh local folder: ${buildDir}`);
-const child=spawn(executable,args,{cwd:projectRoot,stdio:['inherit','pipe','pipe'],detached:process.platform!=='win32',shell:process.platform==='win32'});
+let buildEnv = process.env;
+if (process.platform === 'darwin' && args.includes('--mac')) {
+  const { macosDmgEnvironment } = await import('./macos-dmg-environment.cjs');
+  buildEnv = await macosDmgEnvironment();
+}
+const child=spawn(executable,args,{cwd:projectRoot,env:buildEnv,stdio:['inherit','pipe','pipe'],detached:process.platform!=='win32',shell:process.platform==='win32'});
 let lastProgress=Date.now(),timedOut=false,stopping=false,spawnFailed=false;
 const configuredTimeout=Number(process.env.MCR_BUILD_IDLE_TIMEOUT_MS||process.env.MONOPOLY_BUILD_IDLE_TIMEOUT_MS||300000);
 const idleTimeout=Number.isFinite(configuredTimeout)&&configuredTimeout>0?configuredTimeout:300000;

@@ -18,7 +18,13 @@
   "mac": {
     "category": "public.app-category.productivity",
     "identity": null,
-    "icon": "assets/icons/icon.icns"
+    "icon": "assets/icons/icon.icns",
+    "extraResources": [
+      {
+        "from": "installer/macos/background.png",
+        "to": "installer-background.png"
+      }
+    ]
   },
   "win": {
     "target": "nsis",
@@ -29,6 +35,26 @@
     "icon": "assets/icons/icon.png"
   },
   "dmg": {
-    "icon": "assets/icons/icon-dmg.icns"
+    "icon": "assets/icons/icon-dmg.icns",
+    "backgroundColor": "#f5f7fb",
+    "iconSize": 144,
+    "iconTextSize": 14,
+    "window": {
+      "width": 640,
+      "height": 416
+    },
+    "contents": [
+      {
+        "x": 156,
+        "y": 166,
+        "type": "file"
+      },
+      {
+        "x": 484,
+        "y": 166,
+        "type": "link",
+        "path": "/Applications"
+      }
+    ]
   }
 }

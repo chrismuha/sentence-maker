@@ -28,7 +28,7 @@ if(process.env.FAKE_BUILD_FAIL)process.exit(2);
  return fs.realpath(root);
 }
 async function build(root,argv=[],env={}){
- try{return {ok:true,...await run(process.execPath,[wrapper,...argv],{cwd:root,env:{...process.env,...env},timeout:10000})};}
+ try{return {ok:true,...await run(process.execPath,[wrapper,...argv],{cwd:root,env:{...process.env,MCR_DMGBUILD_ROOT:root,...env},timeout:10000})};}
  catch(error){return {ok:false,...error};}
 }
 async function removeDiagnostics(result){const found=(result.stdout||'').match(/Packaging in a fresh local folder: (.+)/);if(found)await fs.rm(found[1],{recursive:true,force:true});}
