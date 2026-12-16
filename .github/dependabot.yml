@@ -2,6 +2,11 @@
 version: 2
 updates:
 - package-ecosystem: npm
+  groups:
+    npm-security:
+      applies-to: security-updates
+      patterns: ["*"]
+      update-types: ["minor", "patch"]
   directory: "/"
   schedule:
     interval: weekly

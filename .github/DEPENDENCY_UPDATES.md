@@ -17,3 +17,30 @@ Blocked updates remain open for manual review. Security alerts remain available.
 Use `npm ci` with a valid npm lockfile for routine installs. Do not rewrite manifests
 or lockfiles, bypass safety checks, or downgrade dependencies to make installs pass.
 Repositories that do not already auto-merge updates retain that behavior.
+
+## Indirect npm security updates
+
+Dependabot can update a parent package when an indirect dependency needs a fix.
+Compatible patch and minor security fixes are grouped separately from routine
+updates. Review major changes, incompatible version ranges and overrides manually.
+
+If an alert remains open, run **Actions → Propose npm security fixes → Run workflow**
+on `main`. The workflow has read-only repository access. It tries npm's compatible
+fixes with install scripts disabled. If a parent still pins an affected child, it
+recomputes the affected registry entries within the existing manifest constraints.
+The proposal must reduce advisories without adding new ones and pass a clean
+install. The summary lists how many advisories remain.
+
+Download the patch artifact and apply it in a clean branch based on the run's
+commit with `git apply --check npm-security.patch` followed by
+`git apply npm-security.patch`. Review the dependency tree and any new or
+removed packages. Run the project tests and require Code Quality on the pull
+request before merging. No patch is published for a clean audit or failed checks.
+
+## Refresh an older Dependabot pull request
+
+A change to the base branch does not refresh an earlier failed run. Review the
+current diff first. If a fix is still needed, comment `@dependabot rebase` on
+the pull request. A new commit reruns the checks against the current base.
+If the branch is already current, check the failure log before taking further
+action. Never bypass a failed build or dependency review.

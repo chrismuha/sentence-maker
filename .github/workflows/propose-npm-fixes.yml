@@ -1,0 +1,37 @@
+name: Propose npm security fixes
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  repair:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Test security patch safeguards
+        run: node --test "$GITHUB_WORKSPACE/.github/scripts/propose-npm-fixes.test.cjs"
+      - name: Resolve compatible parent and indirect updates
+        id: repair
+        run: node "$GITHUB_WORKSPACE/.github/scripts/propose-npm-fixes.cjs"
+      - name: Save patch for review
+        if: steps.repair.outputs.patch == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-security-fixes-${{ github.sha }}
+          path: ${{ runner.temp }}/npm-security.patch
+          if-no-files-found: error
+          retention-days: 7
