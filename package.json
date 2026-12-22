@@ -117,7 +117,7 @@
     "forceCodeSigning": false,
     "afterPack": "./scripts/electron-builder-after-pack.cjs",
     "dmg": {
-      "icon": "assets/icons/icon-dmg.icns"
+      "icon": null
     }
   },
   "devDependencies": {

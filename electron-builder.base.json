@@ -35,23 +35,23 @@
     "icon": "assets/icons/icon.png"
   },
   "dmg": {
-    "icon": "assets/icons/icon-dmg.icns",
+    "icon": null,
     "backgroundColor": "#f5f7fb",
     "iconSize": 144,
     "iconTextSize": 14,
     "window": {
-      "width": 640,
+      "width": 740,
       "height": 416
     },
     "contents": [
       {
-        "x": 156,
-        "y": 166,
+        "x": 206,
+        "y": 170,
         "type": "file"
       },
       {
-        "x": 484,
-        "y": 166,
+        "x": 534,
+        "y": 170,
         "type": "link",
         "path": "/Applications"
       }

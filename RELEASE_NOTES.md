@@ -9,7 +9,7 @@
 
 ### Installer
 
-- Standardized the macOS installer with a full gray background, a centered drag arrow, and both icons visible without scrolling at the opening size.
+- Standardized the macOS installer with a gray background and a centered app, drag arrow, and Applications shortcut, using the standard mounted-drive icon and keeping layout metadata hidden even when Finder shows hidden files.
 
 ## November 4, 2026 — Help access
 
