@@ -44,3 +44,5 @@ current diff first. If a fix is still needed, comment `@dependabot rebase` on
 the pull request. A new commit reruns the checks against the current base.
 If the branch is already current, check the failure log before taking further
 action. Never bypass a failed build or dependency review.
+
+When main advances after an update was tested, automatic merging is deferred with a notice instead of failing a successful build. The exact-base and exact-head protections remain in place. Refresh the PR against current main and require fresh Code Quality results before merging. Compatible npm patch/minor updates are grouped to reduce competing merge attempts.
