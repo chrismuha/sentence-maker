@@ -165,7 +165,8 @@
         ".": "5.1.9",
         "brace-expansion": "2.1.7"
       }
-    }
+    },
+    "plist": "5.0.1"
   },
   "mcrBuildOutputs": [
     "dist",
