@@ -37,7 +37,7 @@
     const availableWidth = Math.max(1, canvas.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight));
     const availableHeight = Math.max(1, canvas.clientHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom));
     // Only the shell is scaled. The app keeps the selected CSS viewport.
-    const scale = Math.floor(Math.min(1, availableWidth / naturalWidth, availableHeight / naturalHeight) * 10000) / 10000;
+    const scale = window.PreviewHardware.fitScale(availableWidth, availableHeight, naturalWidth, naturalHeight, device.classList.contains('cabinet'));
     setStyle(device, '--preview-scale', String(scale));
     setStyle(stage, 'width', `${Math.ceil(naturalWidth * scale)}px`);
     setStyle(stage, 'height', `${Math.ceil(naturalHeight * scale)}px`);

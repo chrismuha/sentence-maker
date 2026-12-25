@@ -78,8 +78,8 @@
         <option value="402x874" data-cutout="island" data-home-indicator>iPhone 17 Pro</option>
         <option value="440x956" data-cutout="island" data-home-indicator>iPhone 17 Pro Max</option>
         <option value="420x912" data-cutout="island" data-home-indicator>iPhone Air</option>
-        <option value="466x678" data-cutout="island">iPhone Duo (Closed)</option>
-        <option value="890x626" data-cutout="island">iPhone Duo (Open)</option>
+        <option value="466x678" data-cutout="island" data-home-indicator>iPhone Duo (Closed)</option>
+        <option value="890x626" data-cutout="island" data-home-indicator>iPhone Duo (Open)</option>
         <option value="375x667">iPhone SE</option>
         <option value="412x915" data-cutout="punch">Pixel 8</option>
         <option value="320x480">Small Phone</option>
@@ -107,6 +107,7 @@
     <span class="audit" id="audit" role="status">Checking layout…</span>
   </header>
   <main><div class="device" id="device"><div class="cabinet-screen cabinet-topper" aria-hidden="true"><span>Topper display</span></div><div class="cabinet-screen cabinet-upper" aria-hidden="true"><span>Upper display</span></div><div class="app-screen"><div class="screen-cutout none" id="screen-cutout" aria-hidden="true"></div><div class="home-indicator hidden" id="home-indicator" aria-hidden="true"></div><iframe id="app-preview" src="/" title="Sentence Maker application"></iframe></div><div class="cabinet-screen cabinet-controls" aria-hidden="true"><span>Control deck touchscreen</span></div></div></main>
+  <script src="./dev-preview-hardware.js"></script>
   <script>
     const preset = document.querySelector('#preset');
     const custom = document.querySelector('#custom');
@@ -155,35 +156,9 @@
       audit.classList.toggle('warning', Boolean(overflows.length));
     }
 
-    function applySafeArea(option, cutout) {
-      const root = appPreview.contentDocument?.documentElement;
-      if (!root) return;
-      if (preset.value === 'current') {
-        root.style.removeProperty('--safe-area-inset-top');
-        root.style.removeProperty('--safe-area-inset-bottom');
-        return;
-      }
-      const topInsets = { island: '54px', notch: '44px', punch: '36px' };
-      const customOffsets = { island: 22, notch: 13, punch: 23 };
-      const customInset = `${Math.max(0, Number(cutoutHeight.value) || 0) + (customOffsets[cutout] || 0)}px`;
-      root.style.setProperty('--safe-area-inset-top', preset.value === 'custom' ? (cutout === 'none' ? '0px' : customInset) : (topInsets[cutout] || '0px'));
-      root.style.setProperty('--safe-area-inset-bottom', option?.hasAttribute('data-home-indicator') ? '24px' : '0px');
-    }
 
-    function applyCutout(option) {
-      const isCustom = preset.value === 'custom';
-      const cutout = isCustom ? customCutout.value : (option?.dataset.cutout || 'none');
-      screenCutout.className = `screen-cutout ${cutout}`;
-      cutoutSize.classList.toggle('hidden', !isCustom || cutout === 'none');
-      if (isCustom && cutout !== 'none') {
-        screenCutout.style.width = `${Math.max(1, Number(cutoutWidth.value) || 1)}px`;
-        screenCutout.style.height = `${Math.max(1, Number(cutoutHeight.value) || 1)}px`;
-      } else {
-        screenCutout.style.removeProperty('width');
-        screenCutout.style.removeProperty('height');
-      }
-      applySafeArea(option, cutout);
-    }
+
+    function applyCutout() { window.PreviewHardware.apply(); }
 
     function resize(nextWidth, nextHeight) {
       const w = Math.max(240, Number(nextWidth) || 390);
@@ -204,6 +179,7 @@
         device.style.height = `${h + 20}px`;
       }
       dimensions.textContent = `${w} × ${h} CSS px${isCabinet ? ' main display · 4 screens' : ''}`;
+      window.PreviewHardware.apply();
     }
     function updateCurrentDevice() {
       if (preset.value !== 'current') return;
@@ -225,11 +201,12 @@
         for (const property of ['width', 'height', '--cabinet-width', '--cabinet-height', '--preview-scale']) device.style.removeProperty(property);
         updateCurrentDevice();
       } else if (preset.value !== 'custom') {
-        resize(...preset.value.split('x'));
+        resize(...window.PreviewHardware.dimensions(preset.value.split('x')));
       } else {
         resize(width.value, height.value);
       }
       window.setTimeout(auditLayout, 250);
+      window.PreviewHardware.apply();
     }
     new ResizeObserver(updateCurrentDevice).observe(previewArea);
     preset.addEventListener('change', applyPreset);
@@ -244,8 +221,9 @@
     cutoutWidth.addEventListener('input', applyPreset);
     cutoutHeight.addEventListener('input', applyPreset);
     document.querySelector('#rotate').addEventListener('click', () => {
-      preset.value = 'custom';
-      resize(height.value, width.value);
+      if (preset.value === 'current') return;
+      window.PreviewHardware.rotated = !window.PreviewHardware.rotated;
+      if (preset.value === 'custom') resize(height.value, width.value);
       applyPreset();
     });
     appPreview.addEventListener('load', () => {
