@@ -2,6 +2,11 @@
 
 ## Current - TBD
 
+### Browser tabs
+
+- Add a URL box with Go, independent page tabs, a Project shortcut, and Open in browser for sites that block embedding.
+- Keep device cutouts and safe-area checks attached to the active tab while preserving inactive pages.
+
 ### Display cutouts
 
 - Keep notches, islands, camera holes, and home indicators visible over scrolling content in applicable device previews.
@@ -11,4 +16,6 @@
 ### Preview frames
 
 - Keep the device scale consistent between portrait and landscape without changing the app's CSS viewport dimensions.
+- Mask the composited screen fringe outside the embedded frame so rounded standard previews have no light outline without changing viewport dimensions.
 - Remove light device outlines and white iframe backings from standard device previews.
+- Remove the black shell backing and clipped heavy shadow from standard device previews while retaining display cutouts and home indicators.

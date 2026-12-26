@@ -29,7 +29,7 @@
   if (typeof document === 'undefined') return;
   const preset = document.querySelector('#preset');
   const device = document.querySelector('#device');
-  const frame = document.querySelector('#app-preview, #preview');
+  let frame = document.querySelector('#app-preview, #preview');
   if (!preset || !device || !frame) return;
   const style = document.createElement('style');
   style.textContent = `
@@ -40,13 +40,28 @@
     .preview-hardware .screen-cutout.notch.landscape { border-radius: 0 18px 18px 0; }
     .preview-hardware .home-indicator { bottom: 7px; left: 50%; width: 126px; height: 5px; border-radius: 999px; transform: translateX(-50%); }
     .preview-hardware [hidden], .preview-hardware[hidden] { display: none !important; }
-    .device:not(.cabinet) { border: 0; outline: 0; box-shadow: 0 18px 60px #000b; }
-    .device:not(.cabinet) iframe { background: transparent; border: 0; outline: 0; box-shadow: none; }
+    .device:not(.cabinet) { background: transparent; border: 0; outline: 0; box-shadow: none; }
+    .device:not(.cabinet) iframe { background: #080808; border: 0 !important; outline: 0; box-shadow: none !important; border-radius: 0; color-scheme: light; }
+    .preview-display { width: 100%; height: 100%; }
+    .device:not(.cabinet) .preview-display { position: relative; overflow: hidden; border-radius: 15px; background: transparent; isolation: isolate; }
+    .preview-edge-mask { position: absolute; z-index: 99; pointer-events: none; border: 4px solid var(--preview-canvas, #10131a); border-radius: 17px; box-sizing: border-box; }
+    .preview-edge-mask[hidden] { display: none !important; }
+    .device.current-device .preview-display { border-radius: 0; clip-path: none; }
     .device:not(.cabinet) .app-screen { outline: 0; box-shadow: none; }
     .preview-hardware-status { display: block; font-size: 9pt; color: #aeb8ca; }
     .preview-hardware-status.warning { color: #ffb36a; }
   `;
   document.head.append(style);
+  // Trim the composited iframe fringe without changing its CSS viewport dimensions.
+  const display = document.createElement('div');
+  display.className = 'preview-display';
+  const edgeMask = document.createElement('div');
+  edgeMask.className = 'preview-edge-mask';
+  edgeMask.setAttribute('aria-hidden', 'true');
+  edgeMask.style.setProperty('--preview-canvas', getComputedStyle(document.body).backgroundColor);
+  device.append(edgeMask);
+  frame.before(display);
+  display.append(frame);
   const layer = document.createElement('div');
   layer.className = 'preview-hardware';
   layer.setAttribute('aria-hidden', 'true');
@@ -94,6 +109,7 @@
     let x = 0, y = 0, node = frame;
     while (node && node !== device) { x += node.offsetLeft; y += node.offsetTop; node = node.offsetParent; }
     Object.assign(layer.style, { left: `${x}px`, top: `${y}px`, width: `${frame.clientWidth}px`, height: `${frame.clientHeight}px` });
+    Object.assign(edgeMask.style, { left: `${x - 2}px`, top: `${y - 2}px`, width: `${frame.clientWidth + 4}px`, height: `${frame.clientHeight + 4}px` });
   }
   function apply() {
     const option = preset.selectedOptions[0];
@@ -106,6 +122,7 @@
       width: custom ? document.querySelector('#cutout-width')?.value : undefined,
       height: custom ? document.querySelector('#cutout-height')?.value : undefined });
     layer.hidden = native || cabinet;
+    edgeMask.hidden = native || cabinet;
     cutout.hidden = kind === 'none';
     cutout.className = `screen-cutout ${kind}${api.rotated ? ' landscape' : ''}`;
     Object.assign(cutout.style, {
@@ -156,13 +173,31 @@
   api.audit = audit;
   api.dimensions = (size) => api.rotated ? [...size].reverse() : size;
   preset.addEventListener('change', () => { api.rotated = false; }, true);
-  frame.addEventListener('load', () => {
+  const frameObserver = new ResizeObserver(() => { positionLayer(); audit(); });
+  const attachedFrames = new WeakSet();
+  function attachFrame(nextFrame) {
+    if (!nextFrame || nextFrame === frame && attachedFrames.has(nextFrame)) return;
+    frameObserver.unobserve(frame);
+    frame = nextFrame;
+    frameObserver.observe(frame);
+    if (!attachedFrames.has(frame)) {
+      attachedFrames.add(frame);
+      const observedFrame = frame;
+      observedFrame.addEventListener('load', () => {
+        if (observedFrame !== frame) return;
+        apply();
+        try {
+          frame.contentDocument?.addEventListener('scroll', audit, { capture: true, passive: true });
+          frame.contentDocument?.addEventListener('click', () => requestAnimationFrame(() => { apply(); audit(); }));
+        } catch { /* Cross-origin frame. */ }
+      });
+    }
     apply();
-    try {
-      frame.contentDocument?.addEventListener('scroll', audit, { capture: true, passive: true });
-      frame.contentDocument?.addEventListener('click', () => requestAnimationFrame(() => { apply(); audit(); }));
-    } catch { /* Cross-origin frame. */ }
-  });
-  new ResizeObserver(() => { positionLayer(); audit(); }).observe(frame);
+  }
+  api.setFrame = attachFrame;
+  attachFrame(frame);
+  const browserScript = document.createElement('script');
+  browserScript.src = new URL('./dev-preview-browser.js', document.currentScript.src).href;
+  document.head.append(browserScript);
   window.addEventListener('resize', apply);
 })();
