@@ -138,6 +138,7 @@
   }
   function audit() {
     if (!active) return;
+    if (api.nativePage) { status.textContent = 'Native page - hardware overlay active'; status.classList.remove('warning'); return; }
     if (preset.value === 'current') { status.textContent = 'Native browser safe areas'; status.classList.remove('warning'); return; }
     if (layer.hidden || active.kind === 'none') { status.textContent = ''; status.classList.remove('warning'); return; }
     const rect = frame.getBoundingClientRect();
@@ -171,6 +172,7 @@
   }
   api.apply = apply;
   api.audit = audit;
+  api.getGeometry = () => active;
   api.dimensions = (size) => api.rotated ? [...size].reverse() : size;
   preset.addEventListener('change', () => { api.rotated = false; }, true);
   const frameObserver = new ResizeObserver(() => { positionLayer(); audit(); });

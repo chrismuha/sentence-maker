@@ -5,6 +5,7 @@
 ### Browser tabs
 
 - Add a URL box with Go, independent page tabs, a Project shortcut, and Open in browser for sites that block embedding.
+- Add desktop simulator mode with independent sandboxed browser views so external websites can load without iframe embedding.
 - Keep device cutouts and safe-area checks attached to the active tab while preserving inactive pages.
 
 ### Display cutouts

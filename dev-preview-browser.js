@@ -13,6 +13,7 @@
   }
   globalThis.PreviewBrowser = { normalizeURL };
   if (typeof document === 'undefined') return;
+  const launcherPath = new URL('./open-device-simulator.mjs', document.currentScript?.src || location.href).pathname.replace(/^\//,'');
   const original = document.querySelector('#app-preview, #preview');
   const header = document.querySelector('header');
   if (!original || !header || document.querySelector('.preview-browser')) return;
@@ -60,14 +61,71 @@
   const pages = [];
   let active;
   let nextID = 1;
+  const native = globalThis.nativeDevicePreview;
+  let layoutRequest;
+  let lastNativeState;
+  function activateNative(state) {
+    const key=JSON.stringify(state);
+    if (key===lastNativeState) return;
+    lastNativeState=key;
+    native.activate(state).then(result=>{
+      if (result?.pending) { lastNativeState=undefined; return; }
+      help.textContent='Desktop preview: external pages open as independent browser views. Tabs retain their pages; device size, rotation, and cutouts follow the active tab.';
+    }).catch(error=>{lastNativeState=undefined;showNativeError(error);});
+  }
+  function syncNative() {
+    if (!native) return;
+    cancelAnimationFrame(layoutRequest);
+    layoutRequest = requestAnimationFrame(() => {
+      globalThis.PreviewHardware.nativePage = !!active?.native;
+      globalThis.PreviewHardware.audit();
+      if (!active?.native) { activateNative({}); return; }
+      const frame = active.frame, rect = frame.getBoundingClientRect();
+      const preset = document.querySelector('#preset');
+      const current = preset?.value === 'current';
+      const hardware = [];
+      for (const element of document.querySelectorAll('.preview-hardware .screen-cutout, .preview-hardware .home-indicator')) {
+        if (element.hidden || element.closest('.preview-hardware')?.hidden) continue;
+        const r = element.getBoundingClientRect();
+        hardware.push({ x:r.x,y:r.y,width:r.width,height:r.height,notch:element.classList.contains('notch'),landscape:element.classList.contains('landscape') });
+      }
+      activateNative({id:active.id,bounds:{x:rect.x,y:rect.y,width:rect.width,height:rect.height},device:{width:frame.clientWidth,height:frame.clientHeight,mobile:!current && frame.clientWidth<1024,current},hardware,insets:globalThis.PreviewHardware.getGeometry()?.insets});
+    });
+  }
+  function showNativeError(error) { help.textContent = `Desktop preview: ${error.message || error}`; }
+  if (native) {
+    help.textContent = 'Desktop preview: external pages open as independent browser views. Tabs retain their pages; device size, rotation, and cutouts follow the active tab.';
+    native.onState(state => {
+      if (state.type === 'new-tab') { const page=addPage(); navigate(page,state.url); return; }
+      const page=pages.find(item=>item.id===state.id);
+      if (!page?.native) return;
+      if (state.url && /^https?:/.test(state.url)) page.url=state.url;
+      if (state.title) page.select.textContent=state.title;
+      if (state.error && page===active) showNativeError(state.error);
+      updateAddress(page); syncNative();
+    });
+    window.addEventListener('resize',syncNative);
+    document.querySelector('#preset')?.addEventListener('change',syncNative);
+    document.querySelector('#rotate')?.addEventListener('click',syncNative);
+    new MutationObserver(syncNative).observe(document.querySelector('#device'),{attributes:true,attributeFilter:['style','class']});
+    document.querySelector('main')?.addEventListener('scroll',syncNative);
+    new ResizeObserver(syncNative).observe(document.querySelector('#device'));
+  }
+  function navigate(page,url) {
+    page.url=url;
+    if (native) {
+      page.native=true;
+      native.navigate(page.id,url).then(syncNative).catch(showNativeError);
+    } else page.frame.src=url;
+  }
   function updateAddress(page, loaded = false) {
     if (page !== active) return;
-    try { if (loaded && page.frame.contentWindow.location.href !== 'about:blank') page.url = page.frame.contentWindow.location.href; } catch { /* Cross-origin URLs stay at their entered address. */ }
+    try { if (loaded && !page.native && page.frame.contentWindow.location.href !== 'about:blank') page.url = page.frame.contentWindow.location.href; } catch { /* Cross-origin URLs stay at their entered address. */ }
     input.value = page.url; open.href = page.url; input.setCustomValidity('');
     if (originalAudit) {
       let readable = false;
       try { readable = !!page.frame.contentDocument?.documentElement; } catch { /* External page. */ }
-      originalAudit.hidden = page.frame !== original || !readable;
+      originalAudit.hidden = page.native || page.frame !== original || !readable;
     }
   }
   function activate(page, focus = false) {
@@ -79,8 +137,11 @@
       item.element.setAttribute('aria-current', String(selected));
       item.select.setAttribute('aria-pressed', String(selected));
     }
+    page.frame.inert = !!page.native;
+    if (page.native) page.frame.setAttribute('aria-hidden','true'); else page.frame.removeAttribute('aria-hidden');
     globalThis.PreviewHardware?.setFrame(page.frame);
     updateAddress(page);
+    syncNative();
     if (focus) page.select.focus();
   }
   function addPage(isProject = false) {
@@ -91,7 +152,7 @@
       frame.title = `Custom preview tab ${id}`;
       original.after(frame);
     }
-    const page = { frame, url: projectURL, element: document.createElement('div') };
+    const page = { id, frame, url: projectURL, element: document.createElement('div') };
     page.element.className = 'preview-browser-tab';
     page.select = button(isProject ? 'Project' : `Tab ${id}`, () => activate(page));
     page.select.className = 'preview-tab-label';
@@ -100,6 +161,7 @@
       const close = button('×', () => {
         const index = pages.indexOf(page); pages.splice(index, 1);
         if (active === page) activate(pages[Math.max(0, index - 1)], true);
+        if (native) native.close(page.id).catch(showNativeError);
         page.frame.remove(); page.element.remove();
       });
       close.setAttribute('aria-label', `Close tab ${id}`); page.element.append(close);
@@ -113,17 +175,26 @@
   tabs.append(newTab);
   const project = button('Project', () => {
     const page = pages[0];
-    if (page.url !== projectURL) { page.url = projectURL; page.frame.src = projectURL; }
+    if (page.url !== projectURL || page.native) { page.native=false; if (native) native.close(page.id).catch(showNativeError); page.url=projectURL; page.select.textContent='Project'; page.frame.src=projectURL; }
     activate(page);
   });
   form.append(label, go, project, open);
-  bar.append(tabs, form, help); header.after(bar);
+  bar.append(tabs, form, help);
+  if (!native) {
+    const instructions=document.createElement('details');
+    const summary=document.createElement('summary'); summary.textContent='Use desktop mode for sites that refuse to connect';
+    const text=document.createElement('p'); text.textContent='The browser cannot embed every website. With this project’s dev server running, launch the desktop simulator from the project terminal:';
+    const command=document.createElement('code'); command.textContent=`node ${decodeURIComponent(launcherPath)}`;
+    const detail=document.createElement('p'); detail.textContent='Desktop mode uses real browser tabs and the project’s existing Electron runtime. It does not disable browser security.';
+    instructions.append(summary,text,command,detail);bar.append(instructions);
+  }
+  header.after(bar);
   form.addEventListener('submit', event => {
     event.preventDefault();
     try {
       const url = normalizeURL(input.value, location.href);
       if (url === location.href) throw new Error('Enter the page to preview, rather than the simulator itself.');
-      active.url = url; active.frame.src = url;
+      navigate(active,url);
       if (active !== pages[0]) active.select.textContent = new URL(url).host;
       input.value = url; open.href = url; input.setCustomValidity('');
     } catch (error) { input.setCustomValidity(error.message || 'Enter a valid website address.'); input.reportValidity(); }
