@@ -11,10 +11,12 @@
     if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Use an http or https website address.');
     return url.href;
   }
-  globalThis.PreviewBrowser = { normalizeURL };
+  function navigationMode(url, project, hasNative) {
+    return new URL(url).origin === new URL(project).origin ? 'project' : hasNative ? 'desktop' : 'embedded';
+  }
+  globalThis.PreviewBrowser = { normalizeURL, navigationMode };
   if (typeof document === 'undefined') return;
-  const launcherPath = new URL('./open-device-simulator.mjs', document.currentScript?.src || location.href).pathname.replace(/^\//,'');
-  const original = document.querySelector('#app-preview, #preview');
+  const original = (document.querySelector('#app-preview') || document.querySelector('iframe#preview'));
   const header = document.querySelector('header');
   if (!original || !header || document.querySelector('.preview-browser')) return;
   const projectURL = new URL(original.getAttribute('src') || '/', location.href).href;
@@ -25,13 +27,19 @@
     .preview-browser-tabs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 8px; }
     .preview-browser-tab { display: flex; flex: 0 0 auto; max-width: 240px; border: 1px solid #465269; border-radius: 7px; }
     .preview-browser-tab[aria-current="true"] { background: #39485f; border-color: #a9c5f0; }
-    .preview-browser button { color: inherit; background: #252c3a; border: 1px solid #465269; border-radius: 6px; min-height: 34px; padding: 4px 10px; font: inherit; cursor: pointer; }
+    .preview-browser button, .preview-browser .preview-browser-action { color: inherit; background: #252c3a; border: 1px solid #465269; border-radius: 6px; min-height: 34px; padding: 4px 10px; font: inherit; cursor: pointer; }
     .preview-browser-tab button { background: transparent; border: 0; }
     .preview-browser-tab .preview-tab-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .preview-browser-actions { display: grid; gap: 4px; max-width: 100%; min-width: 0; }
+    .preview-browser-actions > p { margin: 0; max-width: 420px; }
+    .preview-browser-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
     .preview-browser form { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
     .preview-browser label { display: block; flex: 1 1 220px; }
     .preview-browser input { box-sizing: border-box; width: 100%; min-width: 0; height: 36px; font: inherit; color: #f5f7fb; background: #10131a; border: 1px solid #62748e; border-radius: 6px; padding: 6px 10px; }
-    .preview-browser a { color: #b9d6ff; padding: 6px; }
+    .preview-browser .preview-browser-action { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; box-sizing: border-box; }
+    .preview-browser button:hover, .preview-browser .preview-browser-action:hover { background: #323c4f; }
+    .preview-browser button:disabled { opacity: .6; cursor: wait; }
+    .preview-browser [hidden] { display: none !important; }
     .preview-browser p { margin: 6px 0 0; color: #c0cadb; font-size: 9pt; }
     .preview-browser :focus-visible { outline: 2px solid #b9d6ff; outline-offset: 2px; }
     .preview-page-inactive { display: none !important; }
@@ -55,13 +63,35 @@
     element.addEventListener('click', action); return element;
   }
   const go = document.createElement('button'); go.type = 'submit'; go.textContent = 'Go';
-  const open = document.createElement('a'); open.textContent = 'Open in browser'; open.target = '_blank'; open.rel = 'noopener noreferrer';
+  const electron = button('Open in Electron', async () => {
+    electron.disabled = true;
+    try {
+      const url = normalizeURL(input.value || active.url, location.href);
+      const response = await fetch('/__dev/open-electron-preview', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url, preset: document.querySelector('#preset').value,
+          width: Math.max(240, active.frame.clientWidth), height: Math.max(240, active.frame.clientHeight),
+          rotated: !!globalThis.PreviewHardware?.rotated,
+          cutout: document.querySelector('#custom-cutout')?.value || 'none',
+          cutoutWidth: document.querySelector('#cutout-width')?.value, cutoutHeight: document.querySelector('#cutout-height')?.value }),
+      });
+      if (response.status === 404) throw new Error('Electron preview is unavailable on this server.');
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || 'Could not open Electron.');
+      showStatus('Opened in Electron.');
+    } catch (error) { showStatus(error.message || 'Could not open Electron.'); }
+    finally { electron.disabled = false; }
+  });
+  const open = document.createElement('a'); open.className = 'preview-browser-action'; open.textContent = 'Open in Browser'; open.target = '_blank'; open.rel = 'noopener noreferrer';
   const help = document.createElement('p');
-  help.textContent = 'External sites may block embedding. If blank, use Open in browser. External page layout and safe-area adjustments cannot be inspected.';
+  help.hidden = true;
+  help.setAttribute('role', 'status');
+  function showStatus(message) { help.textContent = message; help.hidden = !message; }
   const pages = [];
   let active;
   let nextID = 1;
   const native = globalThis.nativeDevicePreview;
+  electron.hidden = !!native;
   let layoutRequest;
   let lastNativeState;
   function activateNative(state) {
@@ -70,7 +100,7 @@
     lastNativeState=key;
     native.activate(state).then(result=>{
       if (result?.pending) { lastNativeState=undefined; return; }
-      help.textContent='Desktop preview: external pages open as independent browser views. Tabs retain their pages; device size, rotation, and cutouts follow the active tab.';
+
     }).catch(error=>{lastNativeState=undefined;showNativeError(error);});
   }
   function syncNative() {
@@ -92,9 +122,8 @@
       activateNative({id:active.id,bounds:{x:rect.x,y:rect.y,width:rect.width,height:rect.height},device:{width:frame.clientWidth,height:frame.clientHeight,mobile:!current && frame.clientWidth<1024,current},hardware,insets:globalThis.PreviewHardware.getGeometry()?.insets});
     });
   }
-  function showNativeError(error) { help.textContent = `Desktop preview: ${error.message || error}`; }
+  function showNativeError(error) { showStatus(`Electron preview: ${error.message || error}`); }
   if (native) {
-    help.textContent = 'Desktop preview: external pages open as independent browser views. Tabs retain their pages; device size, rotation, and cutouts follow the active tab.';
     native.onState(state => {
       if (state.type === 'new-tab') { const page=addPage(); navigate(page,state.url); return; }
       const page=pages.find(item=>item.id===state.id);
@@ -112,16 +141,29 @@
     new ResizeObserver(syncNative).observe(document.querySelector('#device'));
   }
   function navigate(page,url) {
-    page.url=url;
-    if (native) {
-      page.native=true;
+    const mode = navigationMode(url, projectURL, !!native);
+    page.url = url;
+    page.draft = undefined;
+    showStatus('');
+    if (mode === 'desktop') {
+      page.native = true;
       native.navigate(page.id,url).then(syncNative).catch(showNativeError);
-    } else page.frame.src=url;
+    } else {
+      if (page.native) native.close(page.id).catch(showNativeError);
+      page.native = false;
+      page.frame.inert = false;
+      page.frame.removeAttribute('aria-hidden');
+      page.frame.src = url;
+      syncNative();
+    }
+    return mode;
   }
   function updateAddress(page, loaded = false) {
     if (page !== active) return;
     try { if (loaded && !page.native && page.frame.contentWindow.location.href !== 'about:blank') page.url = page.frame.contentWindow.location.href; } catch { /* Cross-origin URLs stay at their entered address. */ }
-    input.value = page.url; open.href = page.url; input.setCustomValidity('');
+    input.value = page.draft ?? page.url;
+    try { open.href = normalizeURL(input.value || page.url, location.href); } catch { open.removeAttribute('href'); }
+    input.setCustomValidity('');
     if (originalAudit) {
       let readable = false;
       try { readable = !!page.frame.contentDocument?.documentElement; } catch { /* External page. */ }
@@ -175,19 +217,19 @@
   tabs.append(newTab);
   const project = button('Project', () => {
     const page = pages[0];
+    page.draft = undefined;
     if (page.url !== projectURL || page.native) { page.native=false; if (native) native.close(page.id).catch(showNativeError); page.url=projectURL; page.select.textContent='Project'; page.frame.src=projectURL; }
     activate(page);
   });
-  form.append(label, go, project, open);
+  const actions = document.createElement('div'); actions.className = 'preview-browser-actions';
+  const requirement = document.createElement('p');
+  requirement.textContent = 'If an external site blocks previewing, use Open in Electron or Open in Browser.';
+  requirement.hidden = !!native;
+  const actionButtons = document.createElement('div'); actionButtons.className = 'preview-browser-buttons';
+  actionButtons.append(go, project, electron, open);
+  actions.append(requirement, actionButtons);
+  form.append(label, actions);
   bar.append(tabs, form, help);
-  if (!native) {
-    const instructions=document.createElement('details');
-    const summary=document.createElement('summary'); summary.textContent='Use desktop mode for sites that refuse to connect';
-    const text=document.createElement('p'); text.textContent='The browser cannot embed every website. With this project’s dev server running, launch the desktop simulator from the project terminal:';
-    const command=document.createElement('code'); command.textContent=`node ${decodeURIComponent(launcherPath)}`;
-    const detail=document.createElement('p'); detail.textContent='Desktop mode uses real browser tabs and the project’s existing Electron runtime. It does not disable browser security.';
-    instructions.append(summary,text,command,detail);bar.append(instructions);
-  }
   header.after(bar);
   form.addEventListener('submit', event => {
     event.preventDefault();
@@ -199,6 +241,42 @@
       input.value = url; open.href = url; input.setCustomValidity('');
     } catch (error) { input.setCustomValidity(error.message || 'Enter a valid website address.'); input.reportValidity(); }
   });
-  input.addEventListener('input', () => input.setCustomValidity(''));
+  input.addEventListener('input', () => {
+    active.draft = input.value;
+    input.setCustomValidity('');
+    try { open.href = normalizeURL(input.value || active.url, location.href); } catch { open.removeAttribute('href'); }
+  });
+  open.addEventListener('click', event => {
+    try { open.href = normalizeURL(input.value || active.url, location.href); }
+    catch (error) { event.preventDefault(); input.setCustomValidity(error.message); input.reportValidity(); }
+  });
   addPage(true);
+  function restoreElectronPreview() {
+    if (!native) return;
+    const value = new URLSearchParams(location.hash.slice(1)).get('electron-preview');
+    if (!value) return;
+    try {
+      const state = JSON.parse(value);
+      const preset = document.querySelector('#preset');
+      const known = [...preset.options].some(option => option.value === state.preset);
+      preset.value = known && state.preset !== 'current' ? state.preset : 'custom';
+      if (preset.value === 'custom') {
+        document.querySelector('#width').value = state.rotated ? state.height : state.width;
+        document.querySelector('#height').value = state.rotated ? state.width : state.height;
+        for (const [id, key] of [['custom-cutout','cutout'], ['cutout-width','cutoutWidth'], ['cutout-height','cutoutHeight']]) {
+          const control = document.getElementById(id);
+          if (control && state[key] !== undefined) control.value = state[key];
+        }
+      }
+      preset.dispatchEvent(new Event('change', { bubbles: true }));
+      if (state.rotated && preset.value !== 'current') document.querySelector('#rotate').click();
+      const page = addPage();
+      const url = normalizeURL(state.url, location.href);
+      page.select.textContent = new URL(url).host;
+      navigate(page, url);
+      updateAddress(page);
+    } catch (error) { showNativeError(error); }
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', restoreElectronPreview, { once: true });
+  else restoreElectronPreview();
 })();

@@ -2,6 +2,11 @@
 
 ## 1.0.0 — TBD
 
+### Development previews
+
+- Added an Open in Electron preview action that carries the active website, device size, rotation, and cutout into the desktop simulator.
+- Kept external pages in responsive preview tabs, preserved typed addresses during page loads, and matched Open in Browser and Electron actions to the toolbar with one brief external-link requirement.
+
 ### Help and support
 
 - Added a compact Bug Report button with a bug icon inside Help that opens the issue-report instructions and email template.

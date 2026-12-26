@@ -6,7 +6,9 @@
 
 - Add a URL box with Go, independent page tabs, a Project shortcut, and Open in browser for sites that block embedding.
 - Add desktop simulator mode with independent sandboxed browser views so external websites can load without iframe embedding.
+- Added an Open in Electron preview action that carries the active website, device size, rotation, and cutout into the desktop simulator.
 - Keep device cutouts and safe-area checks attached to the active tab while preserving inactive pages.
+- Kept external pages in responsive preview tabs, preserved typed addresses during page loads, and matched Open in Browser and Electron actions to the toolbar with one brief external-link requirement.
 
 ### Display cutouts
 

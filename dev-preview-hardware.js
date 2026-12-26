@@ -29,7 +29,7 @@
   if (typeof document === 'undefined') return;
   const preset = document.querySelector('#preset');
   const device = document.querySelector('#device');
-  let frame = document.querySelector('#app-preview, #preview');
+  let frame = (document.querySelector('#app-preview') || document.querySelector('iframe#preview'));
   if (!preset || !device || !frame) return;
   const style = document.createElement('style');
   style.textContent = `
@@ -77,7 +77,7 @@
   let active;
   const originalProperties = new WeakMap();
   const edges = ['top', 'right', 'bottom', 'left'];
-  const properties = edges.flatMap(edge => [`--safe-area-${edge}`, `--safe-area-inset-${edge}`]);
+  const properties = [...edges.flatMap(edge => [`--safe-area-${edge}`, `--safe-area-inset-${edge}`]), '--display-cutout-width'];
   function insetDocuments(doc, insets, simulated, seen = new Set()) {
     if (!doc || seen.has(doc) || !doc.documentElement) return;
     seen.add(doc);
@@ -90,6 +90,7 @@
       if (value) root.style.setProperty(name, value, priority);
       else root.style.removeProperty(name);
     }
+    if (simulated) root.style.setProperty('--display-cutout-width', `${insets.top > 0 ? active.width : 0}px`);
     for (const child of doc.querySelectorAll('iframe')) {
       try {
         const r = child.getBoundingClientRect();
