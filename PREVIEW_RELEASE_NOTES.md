@@ -10,6 +10,7 @@
 - Defaulted Electron Custom screen dimensions to the current preview area while preserving explicit transferred device sizes.
 - Keep device cutouts and safe-area checks attached to the active tab while preserving inactive pages.
 - Kept external pages in responsive preview tabs, preserved typed addresses during page loads, and matched Open in Browser and Electron actions to the toolbar with one brief external-link requirement.
+- Kept the external-site preview instruction on one line in a wider action area without forcing page-wide horizontal overflow.
 
 ### Display cutouts
 

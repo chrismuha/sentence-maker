@@ -30,8 +30,8 @@
     .preview-browser button, .preview-browser .preview-browser-action { color: inherit; background: #252c3a; border: 1px solid #465269; border-radius: 6px; min-height: 34px; padding: 4px 10px; font: inherit; cursor: pointer; }
     .preview-browser-tab button { background: transparent; border: 0; }
     .preview-browser-tab .preview-tab-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .preview-browser-actions { display: grid; gap: 4px; max-width: 100%; min-width: 0; }
-    .preview-browser-actions > p { margin: 0; max-width: 420px; }
+    .preview-browser-actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; width: max-content; max-width: 100%; min-width: 0; flex: 0 1 auto; }
+    .preview-browser .preview-browser-actions > p { margin: 0; max-width: none; min-width: 0; white-space: nowrap; overflow-x: auto; }
     .preview-browser-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
     .preview-browser form { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
     .preview-browser label { display: block; flex: 1 1 220px; }
