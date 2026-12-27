@@ -268,7 +268,9 @@
           if (control && state[key] !== undefined) control.value = state[key];
         }
       }
-      preset.dispatchEvent(new Event('change', { bubbles: true }));
+      globalThis.PreviewHardware.restoringSelection = true;
+      try { preset.dispatchEvent(new Event('change', { bubbles: true })); }
+      finally { globalThis.PreviewHardware.restoringSelection = false; }
       if (state.rotated && preset.value !== 'current') document.querySelector('#rotate').click();
       const page = addPage();
       const url = normalizeURL(state.url, location.href);

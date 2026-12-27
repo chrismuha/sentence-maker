@@ -4,6 +4,8 @@ The browser-hosted preview keeps project and embeddable external pages in indepe
 
 Desktop mode loads external pages as independent Electron browser views. It keeps each tab alive, applies the selected CSS viewport dimensions and display scale, and draws the selected device cutout and home indicator. It keeps sandboxing, context isolation, certificate validation, and web security enabled. It does not remove site response headers.
 
+Selecting Custom in Electron initializes its width and height from the current available preview area. Explicit device dimensions transferred from a browser preview are preserved.
+
 ## Launch
 
 Start the project's normal development server first, then choose **Open in Electron** in the preview toolbar. It opens the entered address with the active device size, rotation, and cutout settings. Current device is transferred as a custom size to preserve the browser viewport dimensions. The button launches only when selected; external navigation never automatically starts Electron. Close the window before launching another from the same dev server.

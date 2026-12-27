@@ -175,7 +175,19 @@
   api.audit = audit;
   api.getGeometry = () => active;
   api.dimensions = (size) => api.rotated ? [...size].reverse() : size;
-  preset.addEventListener('change', () => { api.rotated = false; }, true);
+  preset.addEventListener('change', event => {
+    api.rotated = false;
+    // User-entered Custom mode starts from the available desktop preview screen.
+    // Programmatic handoffs retain their explicitly supplied dimensions.
+    if (preset.value === 'custom' && globalThis.nativeDevicePreview && !api.restoringSelection) {
+      const canvas = document.querySelector('main');
+      const width = document.querySelector('#width'), height = document.querySelector('#height');
+      if (canvas && width && height) {
+        width.value = Math.max(240, canvas.clientWidth);
+        height.value = Math.max(240, canvas.clientHeight);
+      }
+    }
+  }, true);
   const frameObserver = new ResizeObserver(() => { positionLayer(); audit(); });
   const attachedFrames = new WeakSet();
   function attachFrame(nextFrame) {
