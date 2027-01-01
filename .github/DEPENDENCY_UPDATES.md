@@ -49,28 +49,35 @@ When main advances after an update was tested, automatic merging is deferred wit
 
 ## Security repair fallback
 
-Npm repositories also audit every tracked npm lockfile in Code Quality, including
-nested projects. This check is read-only and reports every npm advisory even when
-GitHub has no corresponding open Dependabot alert.
+Npm repositories audit every tracked npm lockfile in Code Quality, including nested
+projects. This read-only check reports every npm advisory even when GitHub has no
+corresponding open Dependabot alert.
 
-After a default-branch Code Quality or Dependabot run completes, the security repair
-workflow audits trusted `main`. It can advance existing exact override pins within
-their current major version (and current minor for pre-1.0 packages), then resolve
-compatible lockfile updates. It preserves dependency ranges, application versions,
-scripts, local sources and compatibility-specific override selectors. It restores
-the original manifest and lockfile if the candidate adds advisories, downgrades a
-package, changes a major version, fails resolution or fails a clean install.
+After an existing default-branch Code Quality or Dependabot run, the repair workflow
+first tries compatible pins and lockfile updates. If advisories remain, it can propose
+the nearest higher major release for a vulnerable dependency with maintained consumer
+regression coverage. Coverage currently includes glob, path-scurry, minimatch, tar
+and js-yaml. Unaffected compatibility-scoped copies are preserved. Dependency
+identities, range operators, application versions, scripts and local sources remain
+protected; the workflow never uses a forced audit fix or accepts a downgrade.
 
-A safe reduction creates a bot-authored review PR and explicitly dispatches Code
-Quality for that branch. This dispatch is required because the Actions token's push
-does not start ordinary push/PR workflows. After successful Code Quality, trusted
-main code rechecks the exact PR head, current base, manifest policy and advisory
-reduction before requesting a normal protected merge. Existing reviews and required
-checks still apply. No workflow automatically approves a review or bypasses protection.
+Major candidates are proposals until the exact commit passes the full Code Quality
+build and its installed-package and consumer regression step. A green workflow with
+a missing, skipped or failed regression step cannot authorize an automatic merge.
+Trusted main code rechecks the PR identity, tested head, current base, source integrity
+and advisory reduction before requesting a normal protected merge. Existing review
+requirements and required checks still apply. No workflow automatically approves a
+review or bypasses protection. Breaking changes without adequate coverage remain
+flagged for review rather than being declared regression-free.
+
+Repairs explicitly dispatch Code Quality because the Actions token's push does not
+start ordinary push/PR workflows. The generated workflow template includes this
+manual trigger and the regression/audit step so new installations retain coverage.
+Unsafe resolutions and failed clean installs restore the original manifest and
+lockfile bytes. Failed CI leaves the proposed update unmerged.
 
 The repository's **Allow GitHub Actions to create and approve pull requests** setting
 must permit PR creation; organization policy may restrict it. Missing permission is
-an actionable workflow failure, with the proposed patch retained as an artifact.
-Automatic repairs never require a personal computer, a new credential or an added
-schedule. Major upgrades, incompatible fixes, failed tests and unresolved findings
-remain visible for review; a successful partial patch is not an all-clear report.
+an actionable failure and the proposed patch is retained as an artifact. Repairs
+require no personal computer, new credential or added schedule. Unresolved findings
+remain visible; a successful partial patch is not an all-clear report.

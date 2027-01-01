@@ -5,6 +5,16 @@ const fs = require('node:fs'),
   assert = require('node:assert/strict')
 const PREFIX = 'automation/npm-security-fixes-',
   MARKER = '<!-- npm-security-repair-v2 -->'
+// These APIs have installed-package and consumer regression tests in trusted Code Quality.
+// A major proposal is not mergeable until that exact head passes those tests.
+const MAJOR_CONTRACTS = new Map([
+  ['glob', 9],
+  ['path-scurry', 3],
+  ['minimatch', 9],
+  ['tar', 8],
+  ['js-yaml', 4]
+])
+const REGRESSION_STEP = 'Audit npm dependencies and verify security compatibility'
 let blocked = false
 function run(command, args, cwd = process.cwd(), findings = false) {
   try {
@@ -33,6 +43,15 @@ function compatible(a, b) {
   const [x, y, z] = tuple(a),
     [i, j, k] = tuple(b)
   return x === i && (x !== 0 || y === j) && (j > y || (j === y && k >= z))
+}
+function versionAllowed(name, before, after) {
+  if (compatible(before, after)) return true
+  const a = tuple(before),
+    b = tuple(after)
+  return MAJOR_CONTRACTS.has(name) && a[0] >= MAJOR_CONTRACTS.get(name) && b[0] > a[0]
+}
+function packageName(key) {
+  return key.slice(key.lastIndexOf('node_modules/') + 'node_modules/'.length)
 }
 function audit(cwd) {
   const r = JSON.parse(
@@ -71,12 +90,13 @@ function validate(before, after, a, b) {
   assert.equal(a.lockfileVersion, b.lockfileVersion)
   for (const [key, old] of Object.entries(a.packages)) {
     const next = b.packages[key]
-    if (!key || !key.includes('node_modules/'))
+    if (!key) validateManifest(old, next)
+    else if (!key.includes('node_modules/'))
       assert.deepEqual(next, old, 'Workspace metadata changed')
     else if (next && old.version !== next.version)
       assert(
-        compatible(old.version, next.version),
-        'Major change or downgrade requires review: ' + key
+        versionAllowed(packageName(key), old.version, next.version),
+        'Uncovered breaking change or downgrade requires review: ' + key
       )
   }
   for (const [key, next] of Object.entries(b.packages)) {
@@ -114,25 +134,97 @@ function updatePins(manifest, findings, lookup) {
   })
   return changes
 }
+function escalateMajors(manifest, findings, lookup, lock) {
+  const changed = []
+  function update(object, key, name, spec, direct = false) {
+    if (!findings[name] || !MAJOR_CONTRACTS.has(name)) return
+    const match = String(spec).match(direct ? /^([~^]?)(\d+\.\d+\.\d+)$/ : /^()(\d+\.\d+\.\d+)$/)
+    if (!match) return
+    const [, range, before] = match
+    const affected = findings[name].nodes || []
+    if (
+      !affected.some((node) =>
+        direct ? node === 'node_modules/' + name : lock?.packages[node]?.version === before
+      )
+    )
+      return
+    const candidates = lookup(name)
+      .filter(
+        (v) =>
+          /^\d+\.\d+\.\d+$/.test(v) &&
+          tuple(v)[0] > tuple(before)[0] &&
+          versionAllowed(name, before, v)
+      )
+      .sort((a, b) => {
+        const x = tuple(a),
+          y = tuple(b)
+        return x[0] - y[0] || y[1] - x[1] || y[2] - x[2]
+      })
+    const after = candidates[0]
+    if (after) {
+      object[key] = range + after
+      changed.push({ name, before, after })
+    }
+  }
+  visitPins(manifest.overrides, update)
+  for (const section of [
+    'dependencies',
+    'devDependencies',
+    'optionalDependencies',
+    'peerDependencies'
+  ])
+    for (const [name, spec] of Object.entries(manifest[section] || {}))
+      update(manifest[section], name, name, spec, true)
+  return changed
+}
 function validateManifest(before, after) {
   const a = structuredClone(before),
     b = structuredClone(after)
-  function compare(x, y) {
+  function compare(x, y, parent) {
     assert.deepEqual(
       Object.keys(x || {}).sort(),
       Object.keys(y || {}).sort(),
       'Override selectors changed'
     )
     for (const k of Object.keys(x || {})) {
+      const name = k === '.' ? parent : pinName(k)
       if (x[k] && typeof x[k] === 'object') {
         assert(y[k] && typeof y[k] === 'object')
-        compare(x[k], y[k])
-      } else if (x[k] !== y[k]) assert(compatible(x[k], y[k]), 'Unsafe override: ' + k)
+        compare(x[k], y[k], name)
+      } else if (x[k] !== y[k]) assert(versionAllowed(name, x[k], y[k]), 'Unsafe override: ' + k)
     }
   }
   compare(a.overrides, b.overrides)
   delete a.overrides
   delete b.overrides
+  for (const section of [
+    'dependencies',
+    'devDependencies',
+    'optionalDependencies',
+    'peerDependencies'
+  ]) {
+    const old = a[section] || {},
+      next = b[section] || {}
+    assert.deepEqual(
+      Object.keys(old).sort(),
+      Object.keys(next).sort(),
+      'Dependency identities changed'
+    )
+    for (const name of Object.keys(old))
+      if (old[name] !== next[name]) {
+        const first = String(old[name]).match(/^([~^]?)(\d+\.\d+\.\d+)$/)
+        const last = String(next[name]).match(/^([~^]?)(\d+\.\d+\.\d+)$/)
+        assert(
+          first &&
+            last &&
+            first[1] === last[1] &&
+            MAJOR_CONTRACTS.has(name) &&
+            versionAllowed(name, first[2], last[2]),
+          'Uncovered dependency or range policy change: ' + name
+        )
+        old[name] = next[name]
+      }
+  }
   assert.deepEqual(a, b, 'Non-override manifest changes require review')
 }
 function projects() {
@@ -201,6 +293,38 @@ function repairProject(dir) {
         after = audit(dir)
       }
     }
+    // Try covered major repairs only after compatible updates leave advisories unresolved.
+    // Never use npm audit fix --force: it can downgrade or replace unrelated parents.
+    const majors = after.ids.size
+      ? escalateMajors(
+          manifest,
+          after.findings,
+          (name) => {
+            const key = name + ':versions'
+            if (!cache.has(key)) {
+              const versions = JSON.parse(run('npm', ['view', name, 'versions', '--json'], dir))
+              cache.set(key, Array.isArray(versions) ? versions : [versions])
+            }
+            return cache.get(key)
+          },
+          JSON.parse(fs.readFileSync(lf, 'utf8'))
+        )
+      : []
+    if (majors.length) {
+      validateManifest(JSON.parse(m), manifest)
+      fs.writeFileSync(mf, JSON.stringify(manifest, null, 2) + '\n')
+      run(
+        'npm',
+        ['install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund'],
+        dir
+      )
+      after = audit(dir)
+      log(
+        dir +
+          ': major security candidates require passing consumer regression tests: ' +
+          majors.map((x) => `${x.name} ${x.before} -> ${x.after}`).join(', ')
+      )
+    }
     const lock = JSON.parse(fs.readFileSync(lf, 'utf8'))
     if (!manifest.name) {
       lock.name = oldLock.name
@@ -260,6 +384,22 @@ function verifyRepair(pr, ci, repo) {
     'Repair scope or tested head changed'
   )
 }
+function verifyRegressionJob(jobs, head) {
+  const build = jobs
+    .filter((job) => job.name === 'build' && job.head_sha === head)
+    .sort((a, b) => b.id - a.id)[0]
+  assert(
+    build?.status === 'completed' &&
+      build.conclusion === 'success' &&
+      build.steps?.some(
+        (step) =>
+          step.name === REGRESSION_STEP &&
+          step.status === 'completed' &&
+          step.conclusion === 'success'
+      ),
+    'The exact repair needs a successful build and installed-package regression step'
+  )
+}
 function propose() {
   const repo = process.env.GITHUB_REPOSITORY
   assert(repo && process.env.GITHUB_REF === 'refs/heads/main')
@@ -277,7 +417,7 @@ function propose() {
   let changed = false
   for (const d of dirs) changed = repairProject(d) || changed
   if (!changed)
-    return log('No compatible repair available. Unresolved advisories still require review.')
+    return log('No validated repair candidate available. Unresolved advisories still require review.')
   const files = dirs.flatMap((d) => [
     path.join(d, 'package.json'),
     path.join(d, 'package-lock.json')
@@ -292,13 +432,13 @@ function propose() {
   run('git', [
     'commit',
     '-m',
-    'deps: Repair compatible npm security updates\n\n- Update vulnerable pins and lockfiles within compatible release lines.\n- Require fresh Code Quality before merging the exact repair commit.'
+    'deps: Repair tested npm security updates\n\n- Resolve vulnerable pins and lockfiles, including covered major candidates.\n- Require fresh regression and Code Quality checks before merging the exact repair commit.'
   ])
   run('gh', ['auth', 'setup-git'])
   run('git', ['push', 'origin', `HEAD:refs/heads/${branch}`])
   const body =
     MARKER +
-    '\n\nCompatible npm security repairs from trusted main. Existing dependency ranges, scripts, application versions and major-version compatibility exceptions are preserved. Fresh Code Quality is required. Unresolved advisories remain visible for review.'
+    '\n\nSecurity repair candidates from trusted main. Covered dependency major updates require passing installed-package and consumer regression tests before automatic merge. Application versions, scripts, dependency identities and range operators are preserved. Uncovered breaking changes remain visible for review.'
   const url = run('gh', [
     'pr',
     'create',
@@ -309,7 +449,7 @@ function propose() {
     '--head',
     branch,
     '--title',
-    'deps: Repair compatible npm security updates',
+    'deps: Repair tested npm security updates',
     '--body',
     body
   ]).trim()
@@ -329,6 +469,15 @@ function merge() {
   assert.equal(prs.length, 1, 'Expected one open repair PR')
   const pr = prs[0]
   verifyRepair(pr, ci, repo)
+  const jobs = JSON.parse(
+    run('gh', [
+      'api',
+      `repos/${repo}/actions/runs/${ci.id}/jobs?filter=latest&per_page=100`,
+      '--paginate',
+      '--slurp'
+    ])
+  ).flatMap((page) => page.jobs)
+  verifyRegressionJob(jobs, head)
   const base = git('rev-parse', 'HEAD')
   run('git', ['fetch', 'origin', head])
   assert.equal(git('merge-base', base, head), base, 'Main advanced: regenerate repair')
@@ -428,5 +577,8 @@ module.exports = {
   validateManifest,
   projects,
   repairProject,
-  verifyRepair
+  verifyRepair,
+  escalateMajors,
+  versionAllowed,
+  verifyRegressionJob
 }

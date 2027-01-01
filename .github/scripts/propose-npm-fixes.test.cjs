@@ -46,7 +46,7 @@ test('advance vulnerable override pins within each existing compatibility line',
   for (const edit of [
     (p) => (p.version = '2.0.0'),
     (p) => (p.scripts.test = 'unsafe'),
-    (p) => (p.overrides.minimatch = '12.0.0'),
+    (p) => (p.overrides.unrelated = '2.0.0'),
     (p) => (p.overrides.minimatch = '11.0.12'),
     (p) => (p.overrides.minimatch = '^11.0.33'),
     (p) => delete p.overrides.unrelated,
@@ -56,6 +56,105 @@ test('advance vulnerable override pins within each existing compatibility line',
     edit(bad)
     assert.throws(() => validateManifest(before, bad))
   }
+})
+
+test('major candidates use the nearest covered release line and preserve dependency identity and ranges', () => {
+  const { escalateMajors, validateManifest, versionAllowed } = require('./propose-npm-fixes.cjs')
+  const old = {
+    name: 'fixture',
+    version: '1.0.0',
+    dependencies: { 'js-yaml': '^4.3.2', electron: '^44.0.0' },
+    overrides: {
+      glob: '14.0.9',
+      unknown: '1.0.0',
+      minimatch: '11.0.13',
+      'legacy-consumer': { glob: '7.2.3' }
+    }
+  }
+  const next = structuredClone(old)
+  const versions = {
+    glob: ['14.0.10', '15.0.14', '15.0.21', '16.0.0', '15.1.0-beta.1'],
+    'js-yaml': ['4.3.3', '5.0.0', '5.6.2']
+  }
+  const changes = escalateMajors(
+    next,
+    {
+      glob: { nodes: ['node_modules/glob'] },
+      'js-yaml': { nodes: ['node_modules/js-yaml'] },
+      electron: {},
+      unknown: {}
+    },
+    (name) => versions[name],
+    {
+      packages: {
+        'node_modules/glob': { version: '14.0.9' },
+        'node_modules/legacy-consumer/node_modules/glob': { version: '7.2.3' }
+      }
+    }
+  )
+  assert.equal(changes.length, 2)
+  assert.equal(next.overrides.glob, '15.0.21')
+  assert.equal(next.overrides.minimatch, '11.0.13')
+  assert.equal(next.overrides.unknown, '1.0.0')
+  assert.equal(next.overrides['legacy-consumer'].glob, '7.2.3')
+  assert.equal(next.dependencies['js-yaml'], '^5.6.2')
+  assert.equal(next.dependencies.electron, '^44.0.0')
+  validateManifest(old, next)
+  assert(versionAllowed('path-scurry', '3.0.3', '4.1.8'))
+  assert(!versionAllowed('unknown', '1.0.0', '2.0.0'))
+  assert(!versionAllowed('glob', '15.0.21', '14.0.9'))
+  assert(!versionAllowed('glob', '0.2.0', '1.0.0'))
+  assert(!versionAllowed('glob', '7.2.3', '9.0.0'))
+  for (const edit of [
+    (p) => (p.dependencies['js-yaml'] = '~5.6.2'),
+    (p) => (p.dependencies.electron = '^45.0.0'),
+    (p) => delete p.dependencies['js-yaml'],
+    (p) => (p.version = '2.0.0')
+  ]) {
+    const bad = structuredClone(next)
+    edit(bad)
+    assert.throws(() => validateManifest(old, bad))
+  }
+  const namedLock = (version) => {
+    const value = lock(version)
+    value.packages['node_modules/glob'] = value.packages['node_modules/parent']
+    delete value.packages['node_modules/parent']
+    return value
+  }
+  validate(new Set(['a']), new Set(), namedLock('14.0.9'), namedLock('15.0.21'))
+})
+
+test('a green workflow cannot authorize merge when its consumer regression step was missing or skipped', () => {
+  const { verifyRegressionJob } = require('./propose-npm-fixes.cjs')
+  const head = 'a'.repeat(40)
+  const good = {
+    id: 2,
+    name: 'build',
+    head_sha: head,
+    status: 'completed',
+    conclusion: 'success',
+    steps: [
+      {
+        name: 'Audit npm dependencies and verify security compatibility',
+        status: 'completed',
+        conclusion: 'success'
+      }
+    ]
+  }
+  verifyRegressionJob([good], head)
+  for (const edit of [
+    (j) => (j.head_sha = 'b'.repeat(40)),
+    (j) => (j.steps = []),
+    (j) => (j.steps[0].conclusion = 'skipped'),
+    (j) => (j.steps[0].conclusion = 'failure'),
+    (j) => (j.conclusion = 'failure'),
+    (j) => (j.name = 'unrelated')
+  ]) {
+    const bad = structuredClone(good)
+    edit(bad)
+    assert.throws(() => verifyRegressionJob([bad], head))
+  }
+  assert.throws(() => verifyRegressionJob([good, { ...good, id: 3, conclusion: 'failure' }], head))
 })
 
 test('reject changed source identities and missing integrity', () => {
@@ -197,82 +296,117 @@ for (const project of process.env.SECURITY_COMPATIBILITY_PROJECT === 'all'
   assert(fs.existsSync(path.join(root, 'package.json')), 'Compatibility project does not exist')
   const locked = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'))).packages
   const req = createRequire(path.join(root, 'package.json'))
-  const installed = (name) => {
-    if (!locked['node_modules/' + name]) return null
-    return req(name)
-  }
-  test(
-    project + ': patched packaging libraries preserve filesystem and document APIs',
-    async (t) => {
-      const tempRoot = path.join(root, 'tmp')
-      fs.mkdirSync(tempRoot, { recursive: true })
-      const dir = fs.mkdtempSync(path.join(tempRoot, 'security-compatibility-'))
-      t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
-      fs.mkdirSync(path.join(dir, 'input/ignored'), { recursive: true })
-      fs.writeFileSync(path.join(dir, 'input/one.txt'), 'one')
-      fs.writeFileSync(path.join(dir, 'input/ignored/two.txt'), 'two')
-      const glob = installed('glob')
-      if (glob) {
-        assert.deepEqual(
-          glob.globSync('**/*.txt', {
-            cwd: path.join(dir, 'input'),
-            ignore: ['ignored/**'],
-            nodir: true
-          }),
-          ['one.txt']
-        )
-        assert.deepEqual(
-          await glob.glob('**/*.txt', {
-            cwd: path.join(dir, 'input'),
-            ignore: ['ignored/**'],
-            nodir: true
-          }),
-          ['one.txt']
-        )
-      }
-      const mm = installed('minimatch')
-      if (mm) {
-        const match = typeof mm === 'function' ? mm : mm.minimatch
-        assert(match('a/file.txt', '**/*.txt'))
-        assert(!match('a/file.js', '**/*.txt'))
-      }
-      const tar = installed('tar')
-      if (tar) {
-        const archive = path.join(dir, 'input.tar')
-        await tar.c({ file: archive, cwd: path.join(dir, 'input') }, ['one.txt'])
-        fs.mkdirSync(path.join(dir, 'extracted'))
-        await tar.x({ file: archive, cwd: path.join(dir, 'extracted') })
-        assert.equal(fs.readFileSync(path.join(dir, 'extracted/one.txt'), 'utf8'), 'one')
-      }
-      const yaml = installed('js-yaml')
-      if (yaml) {
-        const value = { name: 'Packaging', values: [1, 2] }
-        assert.deepEqual(yaml.load(yaml.dump(value)), value)
-      }
-      const compare = installed('dir-compare')
-      if (compare)
-        assert.equal(
-          compare.compareSync(path.join(dir, 'input'), path.join(dir, 'input'), {
-            compareContent: true,
-            includeFilter: '*.txt'
-          }).same,
-          true
-        )
-      const filelist = installed('filelist')
-      if (filelist) {
-        const list = new filelist.FileList()
-        list.include(path.join(dir, 'input/*.txt'))
-        assert.deepEqual(list.toArray(), [path.join(dir, 'input/one.txt')])
-      }
-      const asar = installed('@electron/asar')
-      if (asar) {
-        const archive = path.join(dir, 'app.asar')
-        await asar.createPackage(path.join(dir, 'input'), archive)
-        assert.equal(asar.extractFile(archive, 'one.txt').toString(), 'one')
-        assert(asar.listPackage(archive).includes('/ignored/two.txt'))
-      }
+  const covered = new Set(['glob', 'path-scurry', 'minimatch', 'tar', 'js-yaml'])
+  const nested = Object.keys(locked)
+    .filter((key) => {
+      const name = key.slice(key.lastIndexOf('node_modules/') + 'node_modules/'.length)
+      return covered.has(name) && key !== 'node_modules/' + name
+    })
+    .map((key) => ({
+      key,
+      name: key.slice(key.lastIndexOf('node_modules/') + 'node_modules/'.length)
+    }))
+  for (const target of [null, ...nested]) {
+    const installed = (name) => {
+      if (target && target.name !== name) return null
+      const key = target?.key || 'node_modules/' + name
+      if (!locked[key]) return null
+      if (!target) return req(name)
+      const owner = key.slice(0, key.lastIndexOf('node_modules/'))
+      return createRequire(path.join(root, owner, '__security_contract__.cjs'))(name)
     }
-  )
+    test(
+      project +
+        (target ? ' - ' + target.key : '') +
+        ': patched packaging libraries preserve filesystem and document APIs',
+      async (t) => {
+        const tempRoot = path.join(root, 'tmp')
+        fs.mkdirSync(tempRoot, { recursive: true })
+        const dir = fs.mkdtempSync(path.join(tempRoot, 'security-compatibility-'))
+        t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+        fs.mkdirSync(path.join(dir, 'input/ignored'), { recursive: true })
+        fs.writeFileSync(path.join(dir, 'input/one.txt'), 'one')
+        fs.writeFileSync(path.join(dir, 'input/ignored/two.txt'), 'two')
+        const glob = installed('glob')
+        if (glob) {
+          const sync = glob.globSync || glob.sync
+          const asyncGlob =
+            typeof glob === 'function' ? require('node:util').promisify(glob) : glob.glob
+          assert.deepEqual(
+            sync('**/*.txt', {
+              cwd: path.join(dir, 'input'),
+              ignore: ['ignored/**'],
+              nodir: true
+            }),
+            ['one.txt']
+          )
+          assert.deepEqual(
+            await asyncGlob('**/*.txt', {
+              cwd: path.join(dir, 'input'),
+              ignore: ['ignored/**'],
+              nodir: true
+            }),
+            ['one.txt']
+          )
+        }
+        const scurry = installed('path-scurry')
+        if (scurry) {
+          const walker = new scurry.PathScurry(path.join(dir, 'input'))
+          const expected = [
+            path.join(dir, 'input'),
+            path.join(dir, 'input/ignored'),
+            path.join(dir, 'input/ignored/two.txt'),
+            path.join(dir, 'input/one.txt')
+          ].sort()
+          assert.deepEqual(walker.walkSync({ withFileTypes: false }).sort(), expected)
+          assert.deepEqual((await walker.walk({ withFileTypes: false })).sort(), expected)
+        }
+        const mm = installed('minimatch')
+        if (mm) {
+          const match = typeof mm === 'function' ? mm : mm.minimatch
+          assert(match('a/file.txt', '**/*.txt'))
+          assert(!match('a/file.js', '**/*.txt'))
+        }
+        const tar = installed('tar')
+        if (tar) {
+          const archive = path.join(dir, 'input.tar')
+          assert.equal(typeof tar.c, 'function')
+          assert.equal(typeof tar.x, 'function')
+          await tar.create({ file: archive, cwd: path.join(dir, 'input') }, ['one.txt'])
+          fs.mkdirSync(path.join(dir, 'extracted'))
+          await tar.extract({ file: archive, cwd: path.join(dir, 'extracted') })
+          assert.equal(fs.readFileSync(path.join(dir, 'extracted/one.txt'), 'utf8'), 'one')
+        }
+        const yaml = installed('js-yaml')
+        if (yaml) {
+          const value = { name: 'Packaging', values: [1, 2] }
+          assert.deepEqual(yaml.load(yaml.dump(value)), value)
+        }
+        const compare = installed('dir-compare')
+        if (compare)
+          assert.equal(
+            compare.compareSync(path.join(dir, 'input'), path.join(dir, 'input'), {
+              compareContent: true,
+              includeFilter: '*.txt'
+            }).same,
+            true
+          )
+        const filelist = installed('filelist')
+        if (filelist) {
+          const list = new filelist.FileList()
+          list.include(path.join(dir, 'input/*.txt'))
+          assert.deepEqual(list.toArray(), [path.join(dir, 'input/one.txt')])
+        }
+        const asar = installed('@electron/asar')
+        if (asar) {
+          const archive = path.join(dir, 'app.asar')
+          await asar.createPackage(path.join(dir, 'input'), archive)
+          assert.equal(asar.extractFile(archive, 'one.txt').toString(), 'one')
+          assert(asar.listPackage(archive).includes('/ignored/two.txt'))
+        }
+      }
+    )
+  }
 }
 const before = new Set(['a', 'b'])
 test('accept compatible parent updates that reduce the advisory set', () => {

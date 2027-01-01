@@ -41,7 +41,7 @@ jobs:
           package-manager-cache: false
       - name: Test security patch safeguards
         run: node --test .github/scripts/propose-npm-fixes.test.cjs
-      - name: Propose compatible fixes and start Code Quality
+      - name: Propose regression-tested security fixes and start Code Quality
         env:
           GH_TOKEN: ${{ github.token }}
         run: node .github/scripts/propose-npm-fixes.cjs --propose
