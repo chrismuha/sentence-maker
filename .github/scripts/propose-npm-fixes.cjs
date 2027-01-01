@@ -3,6 +3,7 @@ const { execFileSync } = require('node:child_process')
 const fs = require('node:fs'),
   path = require('node:path'),
   assert = require('node:assert/strict')
+const { createHash } = require('node:crypto')
 const PREFIX = 'automation/npm-security-fixes-',
   MARKER = '<!-- npm-security-repair-v2 -->'
 // These APIs have installed-package and consumer regression tests in trusted Code Quality.
@@ -16,10 +17,11 @@ const MAJOR_CONTRACTS = new Map([
 ])
 const REGRESSION_STEP = 'Audit npm dependencies and verify security compatibility'
 let blocked = false
-function run(command, args, cwd = process.cwd(), findings = false) {
+function run(command, args, cwd = process.cwd(), findings = false, env = process.env) {
   try {
     return execFileSync(command, args, {
       cwd,
+      env,
       encoding: 'utf8',
       maxBuffer: 32 * 1024 * 1024,
       stdio: ['ignore', 'pipe', 'pipe']
@@ -400,12 +402,109 @@ function verifyRegressionJob(jobs, head) {
     'The exact repair needs a successful build and installed-package regression step'
   )
 }
+function regressionChecks(dir) {
+  const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'))
+  const testScript = manifest.scripts?.test
+  if (
+    testScript &&
+    !/^\s*echo\s+["']Error: no test specified["']\s*&&\s*exit\s+1\s*$/.test(testScript)
+  )
+    run('npm', ['run', 'test'], dir)
+  const scripts = path.join(dir, 'scripts')
+  const tests = fs.existsSync(scripts)
+    ? fs.readdirSync(scripts).filter((file) => /^security-.*\.test\.(?:mjs|cjs|js)$/.test(file))
+    : []
+  if (tests.length)
+    run(process.execPath, ['--test', ...tests.map((file) => path.resolve(scripts, file))], dir)
+  if (fs.existsSync(path.join(scripts, 'check-packaging-dependencies.cjs')))
+    run(process.execPath, [path.resolve(scripts, 'check-packaging-dependencies.cjs')], dir)
+  run(
+    process.execPath,
+    ['--test', path.join(__dirname, 'propose-npm-fixes.test.cjs')],
+    dir,
+    false,
+    { ...process.env, SECURITY_COMPATIBILITY_PROJECT: path.resolve(dir) }
+  )
+  assert.equal(audit(dir).ids.size, 0, 'Regression-tested candidate still has advisories')
+  log(dir + ': configured regression checks and clean audit passed before push')
+}
+function patchFiles(dirs) {
+  return dirs.flatMap((dir) => [
+    path.join(dir, 'package.json'),
+    path.join(dir, 'package-lock.json')
+  ])
+}
+function checkPatchPaths(rows, allowed) {
+  assert(rows.length, 'Empty patch')
+  for (const row of rows) {
+    const [added, removed, file, ...extra] = row.split('\t')
+    assert(
+      /^\d+$/.test(added) && /^\d+$/.test(removed) && !extra.length && allowed.has(file),
+      'Patch changes a file outside the existing npm manifests: ' + row
+    )
+  }
+}
+function validateTestedPatch(base, expectedBase, patch, expectedHash) {
+  assert(
+    /^[a-f0-9]{40}$/.test(base) && base === expectedBase,
+    'Main changed after regression testing'
+  )
+  assert(
+    /^[a-f0-9]{64}$/.test(expectedHash || '') &&
+      createHash('sha256').update(patch).digest('hex') === expectedHash,
+    'The patch differs from the regression-tested artifact'
+  )
+}
+function prepare() {
+  assert(
+    !process.env.GH_TOKEN && !process.env.GITHUB_TOKEN,
+    'Prepare must not receive write credentials'
+  )
+  assert(!git('status', '--porcelain'), 'Repair checkout must be clean')
+  const dirs = projects(),
+    originals = new Map()
+  const changed = []
+  for (const dir of dirs) {
+    originals.set(dir, {
+      manifest: JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')),
+      lock: JSON.parse(fs.readFileSync(path.join(dir, 'package-lock.json'), 'utf8')),
+      advisories: audit(dir).ids
+    })
+    if (repairProject(dir)) changed.push(dir)
+  }
+  assert(!blocked, 'Unresolved repair or advisories; no push is authorized')
+  if (!changed.length) return log('No security patch needed')
+  for (const dir of changed) {
+    regressionChecks(dir)
+    const before = originals.get(dir)
+    validateManifest(
+      before.manifest,
+      JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'))
+    )
+    validate(
+      before.advisories,
+      audit(dir).ids,
+      before.lock,
+      JSON.parse(fs.readFileSync(path.join(dir, 'package-lock.json'), 'utf8'))
+    )
+  }
+  checkPatchPaths(git('diff', '--numstat').split('\n'), new Set(patchFiles(dirs)))
+  const patch = run('git', ['diff', '--no-ext-diff', '--', ...patchFiles(dirs)])
+  const digest = createHash('sha256').update(patch).digest('hex')
+  fs.writeFileSync(path.join(process.env.RUNNER_TEMP, 'npm-security.patch'), patch)
+  fs.appendFileSync(process.env.GITHUB_OUTPUT, 'patch=true\nsha256=' + digest + '\n')
+  log('Prepared a regression-tested security patch; no branch has been pushed')
+}
 function propose() {
   const repo = process.env.GITHUB_REPOSITORY
   assert(repo && process.env.GITHUB_REF === 'refs/heads/main')
   assert(!git('status', '--porcelain'), 'Checkout must be clean')
   const base = git('rev-parse', 'HEAD'),
     branch = PREFIX + base.slice(0, 12)
+  const patchFile = process.env.SECURITY_PATCH_FILE
+  const patch = fs.readFileSync(patchFile)
+  const expected = process.env.SECURITY_PATCH_SHA256
+  validateTestedPatch(base, process.env.SECURITY_BASE_SHA, patch, expected)
   const open = api(
     `repos/${repo}/pulls?state=open&per_page=100&head=${encodeURIComponent(repo.split('/')[0] + ':' + branch)}`
   )
@@ -414,17 +513,45 @@ function propose() {
     return
   }
   const dirs = projects()
-  let changed = false
-  for (const d of dirs) changed = repairProject(d) || changed
-  if (!changed)
-    return log('No validated repair candidate available. Unresolved advisories still require review.')
-  const files = dirs.flatMap((d) => [
-    path.join(d, 'package.json'),
-    path.join(d, 'package-lock.json')
-  ])
-  const patch = run('git', ['diff', '--no-ext-diff', '--', ...files])
-  assert(patch)
-  fs.writeFileSync(path.join(process.env.RUNNER_TEMP, 'npm-security.patch'), patch)
+  const files = patchFiles(dirs)
+  checkPatchPaths(run('git', ['apply', '--numstat', patchFile]).trim().split('\n'), new Set(files))
+  const before = new Map(
+    dirs.map((dir) => [
+      dir,
+      {
+        manifest: JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')),
+        lock: JSON.parse(fs.readFileSync(path.join(dir, 'package-lock.json'), 'utf8')),
+        advisories: audit(dir).ids
+      }
+    ])
+  )
+  run('git', ['apply', '--index', patchFile])
+  assert.equal(
+    git('diff', '--cached', '--summary'),
+    '',
+    'Patch adds, deletes, renames or changes file modes'
+  )
+  const changedDirs = new Set(
+    git('diff', '--cached', '--name-only')
+      .split('\n')
+      .map((file) => path.dirname(file))
+  )
+  for (const dir of changedDirs) {
+    const old = before.get(dir)
+    assert(old, 'Unknown npm project')
+    validateManifest(
+      old.manifest,
+      JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'))
+    )
+    const after = audit(dir)
+    assert.equal(after.ids.size, 0, 'Candidate is no longer audit-clean')
+    validate(
+      old.advisories,
+      after.ids,
+      old.lock,
+      JSON.parse(fs.readFileSync(path.join(dir, 'package-lock.json'), 'utf8'))
+    )
+  }
   run('git', ['checkout', '-b', branch])
   run('git', ['config', 'user.name', 'github-actions[bot]'])
   run('git', ['config', 'user.email', '41898282+github-actions[bot]@users.noreply.github.com'])
@@ -560,6 +687,7 @@ if (require.main === module) {
       }
     }
   } else if (process.argv.includes('--merge')) merge()
+  else if (process.argv.includes('--prepare')) prepare()
   else if (process.argv.includes('--propose')) propose()
   else {
     let changed = false
@@ -580,5 +708,7 @@ module.exports = {
   verifyRepair,
   escalateMajors,
   versionAllowed,
-  verifyRegressionJob
+  verifyRegressionJob,
+  checkPatchPaths,
+  validateTestedPatch
 }

@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  repair:
+  prepare:
     if: >-
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
       (github.event_name == 'workflow_run' &&
@@ -23,7 +23,46 @@ jobs:
        (github.event.workflow_run.path == 'dynamic/dependabot/dependabot-updates' ||
         github.event.workflow_run.path == '.github/workflows/code-quality.yml'))
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      patch: ${{ steps.prepare.outputs.patch }}
+      sha256: ${{ steps.prepare.outputs.sha256 }}
+      base: ${{ steps.base.outputs.sha }}
+    steps:
+      - name: Checkout trusted main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Record the trusted comparison base
+        id: base
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Test security patch safeguards
+        run: node --test .github/scripts/propose-npm-fixes.test.cjs
+      - name: Prepare and regression-test without write credentials
+        id: prepare
+        run: node .github/scripts/propose-npm-fixes.cjs --prepare
+      - name: Retain the verified candidate
+        if: steps.prepare.outputs.patch == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-security-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/npm-security.patch
+          if-no-files-found: error
+          retention-days: 7
+
+  push-tested-repair:
+    needs: prepare
+    if: needs.prepare.outputs.patch == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       actions: write
       contents: write
@@ -39,20 +78,18 @@ jobs:
         with:
           node-version: 22
           package-manager-cache: false
-      - name: Test security patch safeguards
-        run: node --test .github/scripts/propose-npm-fixes.test.cjs
-      - name: Propose regression-tested security fixes and start Code Quality
+      - name: Download this run's tested patch
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-security-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/security-candidate
+      - name: Validate the tested patch and push its PR
         env:
           GH_TOKEN: ${{ github.token }}
+          SECURITY_BASE_SHA: ${{ needs.prepare.outputs.base }}
+          SECURITY_PATCH_SHA256: ${{ needs.prepare.outputs.sha256 }}
+          SECURITY_PATCH_FILE: ${{ runner.temp }}/security-candidate/npm-security.patch
         run: node .github/scripts/propose-npm-fixes.cjs --propose
-      - name: Retain proposed patch
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: npm-security-fixes-${{ github.sha }}
-          path: ${{ runner.temp }}/npm-security.patch
-          if-no-files-found: ignore
-          retention-days: 7
 
   merge-tested-repair:
     if: >-

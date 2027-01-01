@@ -81,3 +81,15 @@ must permit PR creation; organization policy may restrict it. Missing permission
 an actionable failure and the proposed patch is retained as an artifact. Repairs
 require no personal computer, new credential or added schedule. Unresolved findings
 remain visible; a successful partial patch is not an all-clear report.
+
+
+## Conditional push authorization
+
+The user has authorized security repair pushes when regression checks pass. Candidate
+preparation, application tests and consumer compatibility checks run with read-only
+permissions. Only a successful candidate can reach the write-capable job, which
+rechecks its base, patch digest, manifest-only scope, source integrity and clean audit.
+No proposed application code or installed dependency code is executed with write credentials in that job.
+Fresh exact-head Code Quality remains required before the protected merge.
+Failed checks do not authorize a push or merge. The recurring maintenance task keeps
+resolving PRs and deleting verified resolved or obsolete Dependabot branches.

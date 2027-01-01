@@ -2,6 +2,75 @@ const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { validate } = require('./propose-npm-fixes.cjs')
 
+test('workflow grants write access only to the dependent verified-patch job', () => {
+  const fs = require('node:fs'),
+    path = require('node:path')
+  const candidates = [
+    path.join(__dirname, 'propose-npm-fixes.yml'),
+    path.join(__dirname, '../workflows/propose-npm-fixes.yml')
+  ]
+  const workflow = fs.readFileSync(
+    candidates.find((file) => fs.existsSync(file)),
+    'utf8'
+  )
+  const prepare = workflow.split('\n  prepare:\n')[1]?.split('\n  push-tested-repair:\n')[0]
+  const push = workflow
+    .split('\n  push-tested-repair:\n')[1]
+    ?.split('\n  merge-tested-repair:\n')[0]
+  assert(prepare && push)
+  assert.match(prepare, /permissions:\n\s+contents: read/)
+  assert.doesNotMatch(prepare, /contents: write|pull-requests: write|GH_TOKEN:|GITHUB_TOKEN:/)
+  assert.match(prepare, /propose-npm-fixes\.cjs --prepare/)
+  assert.match(push, /needs: prepare/)
+  assert.match(push, /if: needs\.prepare\.outputs\.patch == 'true'/)
+  assert.match(push, /SECURITY_BASE_SHA:.*needs\.prepare\.outputs\.base/)
+  assert.match(push, /SECURITY_PATCH_SHA256:.*needs\.prepare\.outputs\.sha256/)
+  assert.match(push, /propose-npm-fixes\.cjs --propose/)
+  assert.doesNotMatch(push, /npm ci|npm run|--test/)
+})
+
+test('write authorization is bound to the exact tested base and patch bytes', () => {
+  const { validateTestedPatch } = require('./propose-npm-fixes.cjs')
+  const { createHash } = require('node:crypto')
+  const base = 'a'.repeat(40),
+    patch = Buffer.from('tested JSON manifest patch\n')
+  const digest = createHash('sha256').update(patch).digest('hex')
+  validateTestedPatch(base, base, patch, digest)
+  assert.throws(() => validateTestedPatch('b'.repeat(40), base, patch, digest))
+  assert.throws(() => validateTestedPatch(base, base, Buffer.from('changed patch\n'), digest))
+  assert.throws(() => validateTestedPatch(base, base, patch, ''))
+  assert.throws(() => validateTestedPatch('', '', patch, digest))
+})
+
+test('write stage accepts only existing JSON manifests from the tested patch', () => {
+  const { checkPatchPaths } = require('./propose-npm-fixes.cjs')
+  const allowed = new Set(['package.json', 'package-lock.json', 'nested/package-lock.json'])
+  checkPatchPaths(['2\t2\tpackage.json', '10\t8\tnested/package-lock.json'], allowed)
+  for (const rows of [
+    [],
+    ['1\t1\t.github/workflows/code-quality.yml'],
+    ['1\t1\t../package.json'],
+    ['-\t-\tpackage-lock.json'],
+    ['1\t1\tpackage.json\tother'],
+    ['1\t1\tnew/package.json']
+  ])
+    assert.throws(() => checkPatchPaths(rows, allowed))
+})
+
+test('candidate preparation refuses write credentials before executing project code', () => {
+  const { spawnSync } = require('node:child_process')
+  const child = spawnSync(
+    process.execPath,
+    [require.resolve('./propose-npm-fixes.cjs'), '--prepare'],
+    {
+      encoding: 'utf8',
+      env: { ...process.env, GH_TOKEN: 'fixture-no-access' }
+    }
+  )
+  assert.equal(child.status, 1)
+  assert.match(child.stderr, /Prepare must not receive write credentials/)
+})
+
 const lock = (version, root = {}) => ({
   lockfileVersion: 3,
   packages: {
