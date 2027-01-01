@@ -2,36 +2,120 @@ name: Propose npm security fixes
 
 on:
   workflow_dispatch:
+  workflow_run:
+    workflows: ['Code Quality', 'Dependabot Updates']
+    types: [completed]
 
 permissions:
   contents: read
 
+concurrency:
+  group: npm-security-repair
+  cancel-in-progress: false
+
 jobs:
-  repair:
-    if: github.ref == 'refs/heads/main'
+  prepare:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       github.event.workflow_run.head_branch == 'main' &&
+       (github.event.workflow_run.path == 'dynamic/dependabot/dependabot-updates' ||
+        github.event.workflow_run.path == '.github/workflows/code-quality.yml'))
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: .
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      patch: ${{ steps.prepare.outputs.patch }}
+      sha256: ${{ steps.prepare.outputs.sha256 }}
+      base: ${{ steps.base.outputs.sha }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Checkout trusted main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: main
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
           package-manager-cache: false
+      - name: Record the trusted comparison base
+        id: base
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Test security patch safeguards
-        run: node --test "$GITHUB_WORKSPACE/.github/scripts/propose-npm-fixes.test.cjs"
-      - name: Resolve compatible parent and indirect updates
-        id: repair
-        run: node "$GITHUB_WORKSPACE/.github/scripts/propose-npm-fixes.cjs"
-      - name: Save patch for review
-        if: steps.repair.outputs.patch == 'true'
+        run: node --test .github/scripts/propose-npm-fixes.test.cjs
+      - name: Prepare and regression-test without write credentials
+        id: prepare
+        run: node .github/scripts/propose-npm-fixes.cjs --prepare
+      - name: Retain the verified candidate
+        if: steps.prepare.outputs.patch == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: npm-security-fixes-${{ github.sha }}
+          name: npm-security-candidate-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/npm-security.patch
           if-no-files-found: error
           retention-days: 7
+
+  push-tested-repair:
+    needs: prepare
+    if: needs.prepare.outputs.patch == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout trusted main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Download this run's tested patch
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-security-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/security-candidate
+      - name: Validate the tested patch and push its PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SECURITY_BASE_SHA: ${{ needs.prepare.outputs.base }}
+          SECURITY_PATCH_SHA256: ${{ needs.prepare.outputs.sha256 }}
+          SECURITY_PATCH_FILE: ${{ runner.temp }}/security-candidate/npm-security.patch
+        run: node .github/scripts/propose-npm-fixes.cjs --propose
+
+  merge-tested-repair:
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.path == '.github/workflows/code-quality.yml' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      startsWith(github.event.workflow_run.head_branch, 'automation/npm-security-fixes-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout trusted main safety checks
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Recheck exact tested repair and merge through normal protection
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/propose-npm-fixes.cjs --merge
