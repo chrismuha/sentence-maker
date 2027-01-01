@@ -405,11 +405,26 @@ function verifyRegressionJob(jobs, head) {
 function regressionChecks(dir) {
   const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'))
   const testScript = manifest.scripts?.test
-  if (
+  const configuredTest =
     testScript &&
     !/^\s*echo\s+["']Error: no test specified["']\s*&&\s*exit\s+1\s*$/.test(testScript)
-  )
-    run('npm', ['run', 'test'], dir)
+  if (configuredTest) run('npm', ['run', 'test'], dir)
+  else {
+    const prefix = dir === '.' ? '' : dir + '/'
+    const tests = git(
+      'ls-files',
+      '-z',
+      '--',
+      ...['scripts/*.test.mjs', '_shared/*.test.mjs', 'games/**/*.test.mjs'].map(
+        (pattern) => prefix + pattern
+      )
+    )
+      .split('\0')
+      .filter(Boolean)
+      .map((file) => path.resolve(file))
+    if (tests.length) run(process.execPath, ['--test', ...tests], dir)
+  }
+  if (manifest.scripts?.check) run('npm', ['run', 'check'], dir)
   const scripts = path.join(dir, 'scripts')
   const tests = fs.existsSync(scripts)
     ? fs.readdirSync(scripts).filter((file) => /^security-.*\.test\.(?:mjs|cjs|js)$/.test(file))
