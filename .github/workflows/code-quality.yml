@@ -44,6 +44,13 @@ jobs:
             npm install
           fi
 
+      - name: Audit npm dependencies and verify security compatibility
+        env:
+          SECURITY_COMPATIBILITY_PROJECT: all
+        run: |
+          node --test .github/scripts/propose-npm-fixes.test.cjs
+          node .github/scripts/propose-npm-fixes.cjs --audit
+
       - name: Run Tests If Present
         run: npm run test --if-present
 

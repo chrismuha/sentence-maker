@@ -1,109 +1,432 @@
-// Run from the npm project root in a disposable checkout of main.
+// Run trusted-main code only. Proposed branches supply JSON data, never executable code.
 const { execFileSync } = require('node:child_process')
-const fs = require('node:fs')
-const path = require('node:path')
-const assert = require('node:assert/strict')
-
-function run(command, args, allowFindings = false) {
+const fs = require('node:fs'),
+  path = require('node:path'),
+  assert = require('node:assert/strict')
+const PREFIX = 'automation/npm-security-fixes-',
+  MARKER = '<!-- npm-security-repair-v2 -->'
+let blocked = false
+function run(command, args, cwd = process.cwd(), findings = false) {
   try {
-    return execFileSync(command, args, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 })
-  } catch (error) {
-    if (allowFindings && error.status === 1) return error.stdout
-    throw error
+    return execFileSync(command, args, {
+      cwd,
+      encoding: 'utf8',
+      maxBuffer: 32 * 1024 * 1024,
+      stdio: ['ignore', 'pipe', 'pipe']
+    })
+  } catch (e) {
+    if (findings && e.status === 1 && e.stdout) return e.stdout
+    throw new Error(command + ' failed: ' + String(e.stderr || e.message).slice(-1200))
   }
 }
-
-function audit() {
-  const report = JSON.parse(run('npm', ['audit', '--package-lock-only', '--ignore-scripts', '--json'], true))
-  assert(!report.error && report.auditReportVersion === 2 && report.vulnerabilities, 'Incomplete npm audit')
+const git = (...args) => run('git', args).trim()
+function log(text) {
+  console.log(text)
+  if (process.env.GITHUB_STEP_SUMMARY)
+    fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, text + '\n\n')
+}
+function tuple(v) {
+  assert(/^\d+\.\d+\.\d+$/.test(v), 'Nonstandard version requires review: ' + v)
+  return v.split('.').map(Number)
+}
+function compatible(a, b) {
+  const [x, y, z] = tuple(a),
+    [i, j, k] = tuple(b)
+  return x === i && (x !== 0 || y === j) && (j > y || (j === y && k >= z))
+}
+function audit(cwd) {
+  const r = JSON.parse(
+    run('npm', ['audit', '--package-lock-only', '--ignore-scripts', '--json'], cwd, true)
+  )
+  assert(!r.error && r.auditReportVersion === 2 && r.vulnerabilities, 'Incomplete npm audit')
   const ids = new Set()
-  for (const [name, item] of Object.entries(report.vulnerabilities)) {
-    for (const advisory of item.via) {
-      if (typeof advisory === 'object') ids.add(name + ' ' + (advisory.url || advisory.source))
-    }
-  }
-  assert(ids.size || report.metadata.vulnerabilities.total === 0, 'Unrecognized npm audit findings')
-  return { ids, findings: report.vulnerabilities }
+  for (const [name, item] of Object.entries(r.vulnerabilities))
+    for (const a of item.via) if (typeof a === 'object') ids.add(name + ' ' + (a.url || a.source))
+  assert(ids.size || r.metadata.vulnerabilities.total === 0, 'Unrecognized npm audit findings')
+  return { ids, findings: r.vulnerabilities }
 }
-
 function unlock(lock, findings) {
   const removed = []
-  for (const item of Object.values(findings)) {
-    if (item.fixAvailable !== true) continue
-    for (const key of item.nodes) {
-      if (!key.startsWith('node_modules/') || !key.endsWith('/' + item.name)) continue
-      const entry = lock.packages[key]
-      if (!entry?.resolved?.startsWith('https://registry.npmjs.org/') || entry.link) continue
-      delete lock.packages[key]
-      removed.push(key)
-    }
-  }
+  for (const item of Object.values(findings))
+    if (item.fixAvailable === true)
+      for (const key of item.nodes) {
+        const entry = lock.packages[key]
+        if (
+          key.startsWith('node_modules/') &&
+          key.endsWith('/' + item.name) &&
+          entry?.resolved?.startsWith('https://registry.npmjs.org/') &&
+          !entry.link
+        ) {
+          delete lock.packages[key]
+          removed.push(key)
+        }
+      }
   return removed
 }
-
-function validate(before, after, oldLock, newLock) {
-  assert(after.size < before.size && [...after].every(id => before.has(id)),
-    'No safe reduction in advisories. Review parent ranges and overrides manually.')
-  assert.equal(oldLock.lockfileVersion, newLock.lockfileVersion)
-  for (const [key, old] of Object.entries(oldLock.packages)) {
-    const next = newLock.packages[key]
-    if (!key || !key.includes('node_modules/')) {
+function validate(before, after, a, b) {
+  assert(
+    after.size < before.size && [...after].every((id) => before.has(id)),
+    'No safe reduction in advisories; review remaining constraints'
+  )
+  assert.equal(a.lockfileVersion, b.lockfileVersion)
+  for (const [key, old] of Object.entries(a.packages)) {
+    const next = b.packages[key]
+    if (!key || !key.includes('node_modules/'))
       assert.deepEqual(next, old, 'Workspace metadata changed')
-    } else if (next && old.version !== next.version) {
-      const parse = v => {
-        assert(/^\d+\.\d+\.\d+$/.test(v), 'Nonstandard version requires review')
-        return v.split('.').map(Number)
+    else if (next && old.version !== next.version)
+      assert(
+        compatible(old.version, next.version),
+        'Major change or downgrade requires review: ' + key
+      )
+  }
+  for (const [key, next] of Object.entries(b.packages)) {
+    const old = a.packages[key]
+    if (!key.includes('node_modules/') || JSON.stringify(old) === JSON.stringify(next)) continue
+    if (next.link || !next.resolved?.startsWith('https://registry.npmjs.org/'))
+      assert.deepEqual(next, old, 'Changed non-registry source: ' + key)
+    else assert(next.integrity, 'Missing integrity: ' + key)
+  }
+}
+const pinName = (k) => (k.startsWith('@') ? k.split('@').slice(0, 2).join('@') : k.split('@')[0])
+function visitPins(object, visit, parent) {
+  for (const [key, value] of Object.entries(object || {})) {
+    const name = key === '.' ? parent : pinName(key)
+    if (typeof value === 'string') visit(object, key, name, value)
+    else if (value && typeof value === 'object') visitPins(value, visit, name)
+  }
+}
+function updatePins(manifest, findings, lookup) {
+  const changes = []
+  visitPins(manifest.overrides, (obj, key, name, v) => {
+    if (!findings[name] || !/^\d+\.\d+\.\d+$/.test(v)) return
+    const versions = lookup(name, tuple(v)[0])
+      .filter((n) => /^\d+\.\d+\.\d+$/.test(n) && compatible(v, n))
+      .sort((a, b) => {
+        const x = tuple(a),
+          y = tuple(b)
+        return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]
+      })
+    const next = versions.at(-1)
+    if (next && next !== v) {
+      obj[key] = next
+      changes.push({ name, before: v, after: next })
+    }
+  })
+  return changes
+}
+function validateManifest(before, after) {
+  const a = structuredClone(before),
+    b = structuredClone(after)
+  function compare(x, y) {
+    assert.deepEqual(
+      Object.keys(x || {}).sort(),
+      Object.keys(y || {}).sort(),
+      'Override selectors changed'
+    )
+    for (const k of Object.keys(x || {})) {
+      if (x[k] && typeof x[k] === 'object') {
+        assert(y[k] && typeof y[k] === 'object')
+        compare(x[k], y[k])
+      } else if (x[k] !== y[k]) assert(compatible(x[k], y[k]), 'Unsafe override: ' + k)
+    }
+  }
+  compare(a.overrides, b.overrides)
+  delete a.overrides
+  delete b.overrides
+  assert.deepEqual(a, b, 'Non-override manifest changes require review')
+}
+function projects() {
+  return git('ls-files', '-z', '--', 'package-lock.json', '**/package-lock.json')
+    .split('\0')
+    .filter(Boolean)
+    .map((file) => {
+      assert(!path.isAbsolute(file) && !file.split('/').includes('..'))
+      const dir = path.dirname(file),
+        manifest = path.join(dir, 'package.json')
+      assert(
+        fs.existsSync(manifest) &&
+          !fs.lstatSync(file).isSymbolicLink() &&
+          !fs.lstatSync(manifest).isSymbolicLink(),
+        'Unsafe project path'
+      )
+      return dir
+    })
+}
+function repairProject(dir) {
+  const mf = path.join(dir, 'package.json'),
+    lf = path.join(dir, 'package-lock.json'),
+    m = fs.readFileSync(mf, 'utf8'),
+    l = fs.readFileSync(lf, 'utf8')
+  const before = audit(dir)
+  if (!before.ids.size) {
+    log(dir + ': no advisories')
+    return false
+  }
+  try {
+    const manifest = JSON.parse(m),
+      oldLock = JSON.parse(l),
+      cache = new Map()
+    const changes = updatePins(manifest, before.findings, (name, major) => {
+      assert(/^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+$/i.test(name), 'Invalid package name')
+      const spec = name + '@' + major
+      if (!cache.has(spec)) {
+        const v = JSON.parse(run('npm', ['view', spec, 'version', '--json'], dir))
+        cache.set(spec, Array.isArray(v) ? v : [v])
       }
-      const [a, b, c] = parse(old.version)
-      const [x, y, z] = parse(next.version)
-      assert(a === x && (a !== 0 || b === y) && (y > b || (y === b && z >= c)),
-        'Major change, pre-1.0 minor change or downgrade requires review: ' + key)
+      return cache.get(spec)
+    })
+    if (changes.length) {
+      validateManifest(JSON.parse(m), manifest)
+      fs.writeFileSync(mf, JSON.stringify(manifest, null, 2) + '\n')
+      run(
+        'npm',
+        ['install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund'],
+        dir
+      )
     }
+    const result = JSON.parse(
+      run('npm', ['audit', 'fix', '--package-lock-only', '--ignore-scripts', '--json'], dir, true)
+    )
+    assert(!result.error && result.audit, 'npm resolution failed')
+    let after = audit(dir)
+    if (after.ids.size) {
+      const lock = JSON.parse(fs.readFileSync(lf, 'utf8'))
+      if (unlock(lock, after.findings).length) {
+        fs.writeFileSync(lf, JSON.stringify(lock, null, 2) + '\n')
+        run(
+          'npm',
+          ['install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund'],
+          dir
+        )
+        after = audit(dir)
+      }
+    }
+    const lock = JSON.parse(fs.readFileSync(lf, 'utf8'))
+    if (!manifest.name) {
+      lock.name = oldLock.name
+      lock.packages[''].name = oldLock.packages[''].name
+      fs.writeFileSync(lf, JSON.stringify(lock, null, 2) + '\n')
+    }
+    validateManifest(JSON.parse(m), JSON.parse(fs.readFileSync(mf, 'utf8')))
+    validate(before.ids, after.ids, oldLock, lock)
+    run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], dir)
+    if (after.ids.size) blocked = true
+    log(
+      `${dir}: advisories ${before.ids.size} -> ${after.ids.size}; ${changes.length} compatible pin updates.`
+    )
+    if (after.ids.size)
+      log('Remaining findings require review: ' + Object.keys(after.findings).join(', '))
+    return true
+  } catch (e) {
+    blocked = true
+    fs.writeFileSync(mf, m)
+    fs.writeFileSync(lf, l)
+    log(dir + ': repair stopped safely: ' + e.message)
+    return false
   }
 }
-
-function main() {
-  const { GITHUB_OUTPUT, GITHUB_STEP_SUMMARY, RUNNER_TEMP } = process.env
-  assert(GITHUB_OUTPUT && GITHUB_STEP_SUMMARY && RUNNER_TEMP)
-  const log = text => fs.appendFileSync(GITHUB_STEP_SUMMARY, text + '\n\n')
-  const lock = () => JSON.parse(fs.readFileSync('package-lock.json', 'utf8'))
-  const { ids: before } = audit()
-  if (!before.size) return log('No npm advisories found. No patch needed.')
-  const oldLock = lock()
-  log('Initial npm advisories — ' + before.size)
-  // An exit status of 1 can also mean that some advisories remain.
-  const result = JSON.parse(run('npm', ['audit', 'fix', '--package-lock-only', '--ignore-scripts', '--json'], true))
-  assert(!result.error && result.audit, 'npm could not resolve the dependency tree')
-  let { ids: after, findings } = audit()
-  if (after.size) {
-    // npm audit fix sometimes leaves a compatible parent locked to an old child.
-    // Re-resolve only reported paths, keeping manifest ranges and overrides intact.
-    const candidate = lock()
-    const removed = unlock(candidate, findings)
-    if (removed.length) {
-      log('Re-resolving ' + removed.length + ' affected package entries within existing constraints.')
-      fs.writeFileSync('package-lock.json', JSON.stringify(candidate, null, 2) + '\n')
-      run('npm', ['install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund'])
-      after = audit().ids
+function api(endpoint, payload) {
+  if (!payload) return JSON.parse(run('gh', ['api', endpoint]))
+  return execFileSync('gh', ['api', endpoint, '--method', 'POST', '--input', '-'], {
+    encoding: 'utf8',
+    input: JSON.stringify(payload),
+    maxBuffer: 1024 * 1024
+  })
+}
+function verifyRepair(pr, ci, repo) {
+  assert(
+    ci?.status === 'completed' &&
+      ci.conclusion === 'success' &&
+      ci.event === 'workflow_dispatch' &&
+      ci.path === '.github/workflows/code-quality.yml',
+    'Fresh dispatched Code Quality must succeed'
+  )
+  assert(
+    ci.head_branch.startsWith(PREFIX) && ci.head_repository.full_name === repo,
+    'Untrusted workflow source'
+  )
+  assert(
+    pr.user.login === 'github-actions[bot]' &&
+      pr.body?.includes(MARKER) &&
+      !pr.draft &&
+      pr.state === 'open',
+    'Untrusted repair PR'
+  )
+  assert(
+    pr.head.sha === ci.head_sha &&
+      pr.head.ref === ci.head_branch &&
+      pr.head.repo.full_name === repo &&
+      pr.base.ref === 'main',
+    'Repair scope or tested head changed'
+  )
+}
+function propose() {
+  const repo = process.env.GITHUB_REPOSITORY
+  assert(repo && process.env.GITHUB_REF === 'refs/heads/main')
+  assert(!git('status', '--porcelain'), 'Checkout must be clean')
+  const base = git('rev-parse', 'HEAD'),
+    branch = PREFIX + base.slice(0, 12)
+  const open = api(
+    `repos/${repo}/pulls?state=open&per_page=100&head=${encodeURIComponent(repo.split('/')[0] + ':' + branch)}`
+  )
+  if (open.length) {
+    log('Existing repair awaiting checks/review: ' + open[0].html_url)
+    return
+  }
+  const dirs = projects()
+  let changed = false
+  for (const d of dirs) changed = repairProject(d) || changed
+  if (!changed)
+    return log('No compatible repair available. Unresolved advisories still require review.')
+  const files = dirs.flatMap((d) => [
+    path.join(d, 'package.json'),
+    path.join(d, 'package-lock.json')
+  ])
+  const patch = run('git', ['diff', '--no-ext-diff', '--', ...files])
+  assert(patch)
+  fs.writeFileSync(path.join(process.env.RUNNER_TEMP, 'npm-security.patch'), patch)
+  run('git', ['checkout', '-b', branch])
+  run('git', ['config', 'user.name', 'github-actions[bot]'])
+  run('git', ['config', 'user.email', '41898282+github-actions[bot]@users.noreply.github.com'])
+  run('git', ['add', '--', ...files])
+  run('git', [
+    'commit',
+    '-m',
+    'deps: Repair compatible npm security updates\n\n- Update vulnerable pins and lockfiles within compatible release lines.\n- Require fresh Code Quality before merging the exact repair commit.'
+  ])
+  run('gh', ['auth', 'setup-git'])
+  run('git', ['push', 'origin', `HEAD:refs/heads/${branch}`])
+  const body =
+    MARKER +
+    '\n\nCompatible npm security repairs from trusted main. Existing dependency ranges, scripts, application versions and major-version compatibility exceptions are preserved. Fresh Code Quality is required. Unresolved advisories remain visible for review.'
+  const url = run('gh', [
+    'pr',
+    'create',
+    '--repo',
+    repo,
+    '--base',
+    'main',
+    '--head',
+    branch,
+    '--title',
+    'deps: Repair compatible npm security updates',
+    '--body',
+    body
+  ]).trim()
+  api(`repos/${repo}/actions/workflows/code-quality.yml/dispatches`, { ref: branch })
+  log('Created repair and dispatched Code Quality: ' + url)
+}
+function merge() {
+  const repo = process.env.GITHUB_REPOSITORY,
+    event = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8')),
+    ci = event.workflow_run
+  assert(ci?.conclusion === 'success' && ci.path === '.github/workflows/code-quality.yml')
+  assert(ci.head_branch.startsWith(PREFIX) && ci.head_repository.full_name === repo)
+  const head = ci.head_sha,
+    prs = api(
+      `repos/${repo}/pulls?state=open&per_page=100&head=${encodeURIComponent(repo.split('/')[0] + ':' + ci.head_branch)}`
+    )
+  assert.equal(prs.length, 1, 'Expected one open repair PR')
+  const pr = prs[0]
+  verifyRepair(pr, ci, repo)
+  const base = git('rev-parse', 'HEAD')
+  run('git', ['fetch', 'origin', head])
+  assert.equal(git('merge-base', base, head), base, 'Main advanced: regenerate repair')
+  assert.equal(ci.head_branch, PREFIX + base.slice(0, 12), 'Repair belongs to an older base')
+  const dirs = new Set()
+  for (const file of git('diff', '--name-only', base, head).split('\n')) {
+    assert(/(^|\/)package(?:-lock)?\.json$/.test(file), 'Non-dependency file in repair')
+    dirs.add(path.dirname(file))
+  }
+  assert(dirs.size)
+  for (const dir of dirs) {
+    const prefix = dir === '.' ? '' : dir + '/',
+      load = (ref, file) => JSON.parse(git('show', `${ref}:${prefix}${file}`))
+    validateManifest(load(base, 'package.json'), load(head, 'package.json'))
+    const staging = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP, 'npm-security-audit-'))
+    try {
+      const snapshot = (ref) => {
+        for (const file of ['package.json', 'package-lock.json'])
+          fs.writeFileSync(path.join(staging, file), git('show', `${ref}:${prefix}${file}`))
+        return audit(staging)
+      }
+      validate(
+        snapshot(base).ids,
+        snapshot(head).ids,
+        load(base, 'package-lock.json'),
+        load(head, 'package-lock.json')
+      )
+    } finally {
+      fs.rmSync(staging, { recursive: true, force: true })
     }
   }
-  // npm may infer a project name from the runner's checkout directory.
-  const updated = lock()
-  if (!JSON.parse(fs.readFileSync('package.json', 'utf8')).name) {
-    updated.name = oldLock.name
-    updated.packages[''].name = oldLock.packages[''].name
-    fs.writeFileSync('package-lock.json', JSON.stringify(updated, null, 2) + '\n')
-  }
-  log('Remaining npm advisories — ' + after.size)
-  if (after.size) log('Review the remaining dependencies with npm audit and npm explain before merging.')
-  validate(before, after, oldLock, lock())
-  run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'])
-  const patch = run('git', ['diff', '--no-ext-diff', '--', 'package-lock.json'])
-  assert(patch, 'No lockfile changes')
-  fs.writeFileSync(path.join(RUNNER_TEMP, 'npm-security.patch'), patch)
-  fs.appendFileSync(GITHUB_OUTPUT, 'patch=true\n')
-  log('Apply the patch on a review branch. Check for overlapping Dependabot pull requests and require Code Quality before merging.')
+  assert.equal(
+    api(`repos/${repo}/git/ref/heads/main`).object.sha,
+    base,
+    'Main advanced during review'
+  )
+  assert.equal(
+    api(`repos/${repo}/pulls/${pr.number}`).head.sha,
+    head,
+    'Head advanced during review'
+  )
+  run('gh', [
+    'pr',
+    'merge',
+    String(pr.number),
+    '--repo',
+    repo,
+    '--squash',
+    '--delete-branch',
+    '--match-head-commit',
+    head
+  ])
+  const merged = api(`repos/${repo}/pulls/${pr.number}`)
+  assert.equal(merged.merged, true, 'Merge not verified')
+  run('git', ['fetch', 'origin', 'main'])
+  assert.equal(
+    git('merge-base', '--is-ancestor', merged.merge_commit_sha, 'origin/main'),
+    '',
+    'Merged source is absent from main'
+  )
+  for (const dir of dirs)
+    for (const file of ['package.json', 'package-lock.json']) {
+      const name = path.join(dir, file)
+      assert.equal(
+        git('show', `${merged.merge_commit_sha}:${name}`),
+        git('show', `${head}:${name}`),
+        'Merged source differs from tested repair'
+      )
+    }
+  log('Verified repair merge: ' + pr.html_url)
 }
-
-if (require.main === module) main()
-module.exports = { validate, unlock }
+if (require.main === module) {
+  if (process.argv.includes('--audit')) {
+    for (const d of projects()) {
+      const result = audit(d)
+      log(d + ': ' + result.ids.size + ' npm advisories')
+      if (result.ids.size) {
+        blocked = true
+        log('Affected packages: ' + Object.keys(result.findings).join(', '))
+      }
+    }
+  } else if (process.argv.includes('--merge')) merge()
+  else if (process.argv.includes('--propose')) propose()
+  else {
+    let changed = false
+    for (const d of projects()) changed = repairProject(d) || changed
+    if (changed && process.env.GITHUB_OUTPUT)
+      fs.appendFileSync(process.env.GITHUB_OUTPUT, 'patch=true\n')
+  }
+  if (blocked) process.exitCode = 1
+}
+module.exports = {
+  validate,
+  unlock,
+  compatible,
+  updatePins,
+  validateManifest,
+  projects,
+  repairProject,
+  verifyRepair
+}
