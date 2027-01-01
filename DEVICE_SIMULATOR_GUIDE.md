@@ -35,3 +35,7 @@ If a project does not have Electron installed, run the helper from an Electron p
 The desktop simulator uses a separate browser session from Chrome. It does not import Chrome's cookies or saved credentials. Some sites can still restrict automated or embedded browsers, and browser rendering is not a replacement for checking an actual phone. External-page layout audits are unavailable. Cutouts are overlays; they do not reproduce physical hardware or browser chrome exactly.
 
 The external-site instruction uses a wider, single-line action area. On exceptionally narrow windows, that line can scroll horizontally without widening the page.
+
+## Keyboard navigation
+
+Use Tab and Shift+Tab to move between controls. Keyboard focus uses a white inset ring with a dark backing so it remains visible on light and dark surfaces without being clipped by scrolling containers. Custom toggles, radio choices, file pickers and color pickers show focus on their visible frames. High-contrast mode uses the operating system’s Highlight color.

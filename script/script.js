@@ -51,6 +51,26 @@ let infoDismissTimeout = null;
 let failedSentenceBeingEdited = null;
 const BREAK_CONFIRMATION_MS = 5000;
 const CLOSING_SENTENCE_WRAPPERS = new Set([")", "]", "}", "\"", "'", "”", "’", "»"]);
+/* suite-keyboard-navigation:start */
+function suiteKeyboardFocusable(element) {
+  if (!(element instanceof HTMLElement) || element.tabIndex < 0 || element.matches(':disabled') || element.getAttribute('aria-disabled') === 'true') return false;
+  if (element.closest('[hidden], [inert], [aria-hidden="true"]')) return false;
+  const style = window.getComputedStyle(element);
+  return style.display !== 'none' && style.visibility !== 'hidden' && element.getClientRects().length > 0;
+}
+
+function suiteKeyboardFocusScope() {
+  const dialogs = Array.from(document.querySelectorAll('dialog:modal, [role="dialog"][aria-modal="true"]'));
+  return dialogs.reverse().find(dialog => {
+    if (dialog.closest('[hidden], [inert], [aria-hidden="true"]')) return false;
+    const style = window.getComputedStyle(dialog);
+    return style.display !== 'none' && style.visibility !== 'hidden' && dialog.getClientRects().length > 0;
+  }) || document;
+}
+function suiteKeyboardCanRestore(element) {
+  return Boolean(element?.isConnected && suiteKeyboardFocusable(element) && suiteKeyboardFocusScope().contains(element));
+}
+/* suite-keyboard-navigation:end */
 const FOCUSABLE_SELECTOR = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"]), [contenteditable="true"]';
 const SETTING_HELP = {
   shortcutKey: {
@@ -114,7 +134,7 @@ const SETTING_HELP = {
 };
 
 function getFocusableElements() {
-  return Array.from(document.querySelectorAll(FOCUSABLE_SELECTOR)).filter(element => {
+  return Array.from(suiteKeyboardFocusScope().querySelectorAll(FOCUSABLE_SELECTOR)).filter(suiteKeyboardFocusable).filter(element => {
     if (!(element instanceof HTMLElement)) return false;
     if (element.hidden || element.getAttribute("aria-hidden") === "true") return false;
     const style = window.getComputedStyle(element);
@@ -152,7 +172,7 @@ function handleTabAndEscapeFocus(event) {
 
   if (!target) return;
   event.preventDefault();
-  target.focus({ preventScroll: true });
+  target.focus();
 }
 
 breakBtn.addEventListener("click", breakSentences);

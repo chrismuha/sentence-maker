@@ -2,6 +2,11 @@
 
 ## 1.0.0 — TBD
 
+### Accessibility
+
+- Standardized keyboard focus with a white inset indicator, dark contrast backing, visible custom-control frames, and operating-system high-contrast colors.
+
+
 ### Development previews
 
 - Added an Open in Electron preview action that carries the active website, device size, rotation, and cutout into the desktop simulator.
